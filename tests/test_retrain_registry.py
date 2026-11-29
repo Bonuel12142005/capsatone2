@@ -1,5 +1,9 @@
 from pathlib import Path
 import unittest
+import sys
+
+sys.path.insert(0, str(Path(__file__).parents[1] / 'python_ai'))
+from retrain_registry import transition_allowed
 
 
 class RetrainRegistryContractTests(unittest.TestCase):
@@ -21,6 +25,17 @@ class RetrainRegistryContractTests(unittest.TestCase):
 
     def test_no_automatic_resume_is_documented_in_recovery_path(self):
         self.assertIn('automatic resume is disabled', self.registry)
+
+    def test_allowed_state_transitions(self):
+        self.assertTrue(transition_allowed('Queued', 'Running'))
+        self.assertTrue(transition_allowed('Running', 'Evaluating'))
+        self.assertTrue(transition_allowed('Evaluating', 'Completed'))
+        self.assertTrue(transition_allowed('Running', 'Interrupted'))
+
+    def test_invalid_and_terminal_transitions_are_rejected(self):
+        self.assertFalse(transition_allowed('Queued', 'Completed'))
+        self.assertFalse(transition_allowed('Interrupted', 'Running'))
+        self.assertFalse(transition_allowed('Completed', 'Failed'))
 
 
 if __name__ == '__main__':

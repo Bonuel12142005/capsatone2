@@ -8,6 +8,19 @@ from db import get_db_connection
 
 ACTIVE = ('Queued', 'Running', 'Evaluating')
 TERMINAL = ('Completed', 'Failed', 'Interrupted')
+ALLOWED_TRANSITIONS = {
+    'Queued': frozenset(('Running', 'Failed', 'Interrupted')),
+    'Running': frozenset(('Evaluating', 'Failed', 'Interrupted')),
+    'Evaluating': frozenset(('Completed', 'Failed', 'Interrupted')),
+    'Completed': frozenset(),
+    'Failed': frozenset(),
+    'Interrupted': frozenset(),
+}
+
+
+def transition_allowed(current: str, target: str) -> bool:
+    """Return whether a job may advance without resuming or rewriting terminal state."""
+    return target in ALLOWED_TRANSITIONS.get(current, frozenset())
 
 
 def _row(row: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -44,6 +57,12 @@ def create_job(job_id: str, candidate_dir: str) -> Optional[dict[str, Any]]:
         return {'job_id': job_id, 'status': 'Queued', 'validation': 'pending',
                 'activation': 'not_activated', 'candidate_dir': candidate_dir,
                 'created_at': now.isoformat(), 'updated_at': now.isoformat()}
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return None
     finally:
         conn.close()
 
@@ -56,25 +75,39 @@ def get_job(job_id: str) -> Optional[dict[str, Any]]:
         cur = conn.cursor(dictionary=True)
         cur.execute('SELECT * FROM ai_retrain_jobs WHERE job_id = %s', (job_id,))
         return _row(cur.fetchone())
+    except Exception:
+        return None
     finally:
         conn.close()
 
 
 def update_job(job_id: str, status: str, **fields: Any) -> bool:
     allowed = {'validation', 'activation', 'started_at', 'completed_at', 'metrics_json', 'diagnostic'}
-    updates = {k: v for k, v in fields.items() if k in allowed}
-    updates['status'] = status
-    updates['updated_at'] = datetime.now(timezone.utc).replace(tzinfo=None)
     conn = get_db_connection()
     if not conn:
         return False
     try:
-        cur = conn.cursor()
+        cur = conn.cursor(dictionary=True)
+        conn.start_transaction()
+        cur.execute('SELECT status FROM ai_retrain_jobs WHERE job_id = %s FOR UPDATE', (job_id,))
+        row = cur.fetchone()
+        if not row or not transition_allowed(row['status'], status):
+            conn.rollback()
+            return False
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        updates['status'] = status
+        updates['updated_at'] = datetime.now(timezone.utc).replace(tzinfo=None)
         clause = ', '.join(f'`{key}` = %s' for key in updates)
         values = list(updates.values()) + [job_id]
         cur.execute(f'UPDATE ai_retrain_jobs SET {clause} WHERE job_id = %s', values)
         conn.commit()
         return cur.rowcount == 1
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
     finally:
         conn.close()
 
@@ -92,5 +125,11 @@ def mark_stale_interrupted(age_seconds: int = 1800) -> int:
             AND updated_at < UTC_TIMESTAMP(6) - INTERVAL %s SECOND""", (age_seconds,))
         conn.commit()
         return cur.rowcount
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return 0
     finally:
         conn.close()
