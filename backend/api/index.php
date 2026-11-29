@@ -1016,7 +1016,10 @@ try {
 
             foreach ($iterator as $file) {
                 $filePath  = $file->getRealPath();
-                $relativePath = 'echotrace-extension/' . substr($filePath, strlen($extDir) + 1);
+                // The downloaded archive is loaded directly through Chrome's
+                // Load unpacked flow, so manifest.json must be at the archive
+                // root rather than inside a second nested directory.
+                $relativePath = substr($filePath, strlen($extDir) + 1);
                 $relativePath = str_replace('\\', '/', $relativePath);
 
                 if ($file->isDir()) {
