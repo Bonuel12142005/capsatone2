@@ -1,5 +1,8 @@
 name: Admin retrain registry MySQL integration
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:
