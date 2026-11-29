@@ -19,6 +19,7 @@ from flask_cors import CORS # type: ignore
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from db import fetch_one, fetch_all, execute_query
+import retrain_registry
 
 from preprocessing.text_cleaner import TextCleaner # type: ignore
 # Report export utilities
@@ -978,31 +979,72 @@ def admin_ai_upload():
     # Normally save and load the model
     return jsonify({"success": True, "message": f"Model {file.filename} received (stub)"})
 
+def _run_retrain_job(job_id, candidate_dir):
+    """Train and validate an isolated candidate; never activate it automatically."""
+    import subprocess
+    import json as _json
+    os.makedirs(candidate_dir, mode=0o700, exist_ok=True)
+    if not retrain_registry.update_job(job_id, 'Running'):
+        return
+    try:
+        script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'train_model.py')
+        env = os.environ.copy()
+        env['ECHOTRACE_TRAIN_OUTPUT_DIR'] = candidate_dir
+        timeout = max(60, min(3600, int(os.environ.get('ECHOTRACE_RETRAIN_TIMEOUT', '1800'))))
+        result = subprocess.run(
+            [sys.executable, script_path], cwd=os.path.dirname(script_path), env=env,
+            capture_output=True, text=True, timeout=timeout, check=False)
+        if result.returncode != 0:
+            diagnostic = (result.stderr or result.stdout or 'Training subprocess failed')[-4000:]
+            retrain_registry.update_job(job_id, 'Failed', validation='failed', diagnostic=diagnostic)
+            return
+        if not retrain_registry.update_job(job_id, 'Evaluating'):
+            return
+        required = ('fake_review_model.pkl', 'tfidf_vectorizer.pkl', 'training_metrics.json', 'model_metadata.json')
+        if not all(os.path.isfile(os.path.join(candidate_dir, name)) for name in required):
+            retrain_registry.update_job(job_id, 'Failed', validation='failed', diagnostic='Candidate artifacts were incomplete.')
+            return
+        with open(os.path.join(candidate_dir, 'training_metrics.json'), encoding='utf-8') as handle:
+            metrics = _json.load(handle)
+        accuracy = metrics.get('test_accuracy', metrics.get('accuracy'))
+        if not isinstance(metrics, dict) or not isinstance(accuracy, (int, float)) or not 0 <= float(accuracy) <= 100:
+            retrain_registry.update_job(job_id, 'Failed', validation='failed', diagnostic='Candidate metrics failed validation.')
+            return
+        retrain_registry.update_job(
+            job_id, 'Completed', validation='passed', activation='not_activated',
+            metrics_json=_json.dumps(metrics), diagnostic='Candidate validated; active model was not changed.')
+    except subprocess.TimeoutExpired:
+        retrain_registry.update_job(job_id, 'Failed', validation='timeout', diagnostic='Candidate training exceeded the bounded timeout.')
+    except Exception:
+        app.logger.exception('Retraining job failed')
+        retrain_registry.update_job(job_id, 'Failed', validation='failed', diagnostic='Candidate training or validation failed.')
+
+
 @app.route('/admin/ai/retrain', methods=['POST'])
 @service_auth_required
 def admin_ai_retrain():
-    import subprocess
-    try:
-        script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'train_model.py')
-        result = subprocess.run([sys.executable, script_path], capture_output=True, text=True)
-        if result.returncode != 0:
-            app.logger.error('Model retraining exited with code %s: %s', result.returncode, result.stderr[:300])
-            return jsonify({"success": False, "error": "Model training did not complete."}), 500
+    job_id = uuid.uuid4().hex
+    candidate_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'candidate_models', job_id)
+    created = retrain_registry.create_job(job_id, candidate_dir)
+    if not created:
+        return jsonify({'success': False, 'error': 'Unable to create a retraining job.'}), 503
+    if created.get('busy'):
+        return jsonify({'success': False, 'error': 'A retraining job is already active.'}), 409
+    thread = threading.Thread(target=_run_retrain_job, args=(job_id, candidate_dir), daemon=True)
+    thread.start()
+    return jsonify({'success': True, 'message': 'Candidate retraining job queued.', 'job': created}), 202
 
-        # Reload the classifier globally so changes take effect
-        global classifier
-        from models.classifier import FakeReviewClassifier
-        classifier = FakeReviewClassifier()
 
-        # Read the saved training metrics
-        metrics = load_training_metrics()
-        if not metrics:
-            return jsonify({"success": False, "error": "Training completed without a valid held-out evaluation."}), 500
-
-        return jsonify({"success": True, "message": "Model retrained successfully!", "metrics": metrics})
-    except Exception:
-        app.logger.exception('Model retraining failed')
-        return jsonify({"success": False, "error": "Model retraining failed"}), 500
+@app.route('/admin/ai/retrain/status', methods=['GET'])
+@service_auth_required
+def admin_ai_retrain_status():
+    job_id = request.args.get('job_id', '')
+    if not isinstance(job_id, str) or not __import__('re').fullmatch(r'[a-f0-9]{32}', job_id):
+        return jsonify({'success': False, 'error': 'Invalid training job ID.'}), 400
+    job = retrain_registry.get_job(job_id)
+    if not job:
+        return jsonify({'success': False, 'error': 'Training job was not found.'}), 404
+    return jsonify({'success': True, 'job': job})
 
 @app.route('/admin/ai/test', methods=['POST'])
 @admin_login_required
