@@ -10,6 +10,11 @@ WORKDIR /var/www/html
 
 COPY frontend/ ./frontend/
 COPY backend/ ./backend/
+# Package only the verified artifacts required by the PHP model-evaluation
+# endpoint. These files must remain from the same evaluated model run.
+COPY python_ai/models/fake_review_model.pkl ./python_ai/models/fake_review_model.pkl
+COPY python_ai/models/tfidf_vectorizer.pkl ./python_ai/models/tfidf_vectorizer.pkl
+COPY python_ai/models/training_metrics.json ./python_ai/models/training_metrics.json
 COPY router.php ./router.php
 
 EXPOSE 8080

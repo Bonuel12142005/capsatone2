@@ -51,10 +51,11 @@ class AdminController
         }
 
         $testSamples = 0;
-        if (isset($data['test_samples']) && is_numeric($data['test_samples'])) {
-            $testSamples = (int)$data['test_samples'];
-        } elseif (isset($data['total_samples']) && is_numeric($data['total_samples'])) {
-            $testSamples = (int)$data['total_samples'];
+        foreach (['test_samples', 'test_size', 'total_samples'] as $sampleKey) {
+            if (isset($data[$sampleKey]) && is_numeric($data[$sampleKey]) && (float)$data[$sampleKey] > 0) {
+                $testSamples = (int)$data[$sampleKey];
+                break;
+            }
         }
 
         $testAccuracy = null;
