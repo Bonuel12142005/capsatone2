@@ -1,0 +1,12 @@
+# Keep the PHP image context limited to runtime source and verified model artifacts.
+**
+!frontend/
+!frontend/**
+!backend/
+!backend/**
+!router.php
+!python_ai/
+!python_ai/models/
+!python_ai/models/fake_review_model.pkl
+!python_ai/models/tfidf_vectorizer.pkl
+!python_ai/models/training_metrics.json
