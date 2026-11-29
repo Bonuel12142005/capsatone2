@@ -11,8 +11,7 @@
     "identity"
   ],
   "host_permissions": [
-    "http://localhost/*",
-    "http://127.0.0.1/*",
+    "https://echotrace.site/*",
     "*://*.amazon.com/*",
     "*://*.amazon.co.uk/*",
     "*://*.amazon.com.ph/*",
@@ -34,12 +33,7 @@
   },
   "externally_connectable": {
     "matches": [
-      "http://localhost:8000/*",
-      "http://127.0.0.1:8000/*",
-      "http://localhost:8000/capsatone2/frontend/*",
-      "http://127.0.0.1:8000/capsatone2/frontend/*",
-      "http://localhost/capsatone2/frontend/*",
-      "http://127.0.0.1/capsatone2/frontend/*"
+      "https://echotrace.site/*"
     ]
   },
   "content_scripts": [
@@ -68,12 +62,7 @@
     },
     {
       "matches": [
-        "http://localhost:8000/*",
-        "http://127.0.0.1:8000/*",
-        "http://localhost:8000/capsatone2/frontend/*",
-        "http://127.0.0.1:8000/capsatone2/frontend/*",
-        "http://localhost/capsatone2/frontend/*",
-        "http://127.0.0.1/capsatone2/frontend/*"
+        "https://echotrace.site/*"
       ],
       "js": [
         "scripts/dashboard-bridge.js"

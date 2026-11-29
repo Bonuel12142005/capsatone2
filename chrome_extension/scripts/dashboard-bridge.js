@@ -5,10 +5,7 @@
     const MAX_PENDING_AGE_MS = 5 * 60 * 1000;
     const isValidScanId = (value) => /^\d+$/.test(String(value || "")) && Number(value) > 0;
     const isAllowedDashboardOrigin = (origin) => [
-        'http://localhost:8000',
-        'http://127.0.0.1:8000',
-        'http://localhost',
-        'http://127.0.0.1'
+        'https://echotrace.site'
     ].includes(origin);
 
     const deliver = (scanId) => {

@@ -3,16 +3,13 @@
 // Prevents tampering or storage redirection to untrusted hosts.
 
 const EchoTraceConfig = (() => {
-    // Trusted backend and frontend development defaults
-    const TRUSTED_API_URL = "http://localhost/capsatone2/backend/api/index.php";
-    const TRUSTED_FRONTEND_URL = "http://localhost/capsatone2/frontend/";
+    // Production release endpoints. No AI service credentials belong in the extension.
+    const TRUSTED_API_URL = "https://echotrace.site/backend/api/index.php";
+    const TRUSTED_FRONTEND_URL = "https://echotrace.site/";
 
     // Allowlist of trusted origins
     const TRUSTED_ORIGINS = [
-        "http://localhost",
-        "http://127.0.0.1",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000"
+        "https://echotrace.site"
     ];
 
     /**
