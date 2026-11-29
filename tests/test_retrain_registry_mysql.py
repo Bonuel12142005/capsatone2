@@ -91,9 +91,12 @@ class MySQLRetrainRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(create["status"], "Queued")
         read = run_registry_worker('get_job', job_id)
         self.assertEqual(read["job_id"], job_id)
-        run_registry_worker('update_job', job_id, 'Completed',
-                            validation='passed', metrics_json='{"accuracy": 0.91}',
-                            diagnostic='bounded diagnostic')
+        self.assertTrue(run_registry_worker('update_job', job_id, 'Running'))
+        self.assertTrue(run_registry_worker('update_job', job_id, 'Evaluating'))
+        self.assertTrue(run_registry_worker(
+            'update_job', job_id, 'Completed',
+            validation='passed', metrics_json='{"accuracy": 0.91}',
+            diagnostic='bounded diagnostic'))
         terminal = run_registry_worker('get_job', job_id)
         self.assertEqual(terminal["status"], "Completed")
         self.assertEqual(terminal["metrics"], {"accuracy": 0.91})
