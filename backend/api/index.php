@@ -908,6 +908,22 @@ try {
             AuthMiddleware::demandAdmin();
             $adminController = new AdminController($db);
             $response = $adminController->triggerRetrain();
+            if (!$response['success']) http_response_code((int)($response['status'] ?? 502));
+            unset($response['status']);
+            echo json_encode($response);
+            break;
+
+        case 'admin/ai/retrain/status':
+            if ($request_method !== 'GET') {
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed']);
+                break;
+            }
+            AuthMiddleware::demandAdmin();
+            $adminController = new AdminController($db);
+            $response = $adminController->getRetrainStatus((string)($_GET['job_id'] ?? ''));
+            if (!$response['success']) http_response_code((int)($response['status'] ?? 502));
+            unset($response['status']);
             echo json_encode($response);
             break;
 

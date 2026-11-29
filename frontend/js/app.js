@@ -5350,7 +5350,22 @@ const triggerRetraining = async () => {
         const res = await EchoTraceAPI.post('admin/ai/retrain');
         if (res.success) {
             msgEl.className = 'p-3 text-xs rounded-xl text-center bg-emerald-500/10 text-emerald-400';
-            msgEl.textContent = '✅ ' + res.message;
+            msgEl.textContent = '✅ ' + (res.message || 'Candidate retraining job queued.');
+            const jobId = res.job?.job_id;
+            if (jobId) {
+                let terminal = false;
+                for (let attempt = 0; attempt < 180 && !terminal; attempt += 1) {
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    const statusRes = await EchoTraceAPI.get(`admin/ai/retrain/status&job_id=${encodeURIComponent(jobId)}`);
+                    if (!statusRes.success) throw new Error(statusRes.error || 'Unable to retrieve training status.');
+                    const job = statusRes.job || {};
+                    terminal = ['Completed', 'Failed', 'Interrupted'].includes(job.status);
+                    msgEl.textContent = `⏳ ${job.status || 'Running'}`;
+                    if (terminal && job.status !== 'Completed') throw new Error(job.diagnostic || 'Candidate retraining failed.');
+                    if (terminal && job.metrics) res.metrics = job.metrics;
+                }
+                if (!terminal) throw new Error('Training status polling timed out.');
+            }
 
             // Populate results panel
             const m = res.metrics || {};
