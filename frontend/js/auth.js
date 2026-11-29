@@ -5,8 +5,7 @@ const EchoTraceAuth = (() => {
 
     const isAuthenticated = () => {
         return localStorage.getItem('echotrace_token') !== null
-            || sessionStorage.getItem('echotrace_token') !== null
-            || sessionStorage.getItem('echotrace_cookie_session') === 'true';
+            || sessionStorage.getItem('echotrace_token') !== null;
     };
 
     const getUser = () => {
@@ -33,19 +32,6 @@ const EchoTraceAuth = (() => {
                 return true;
             }
 
-            // In a new tab or after refresh, verify if an active session cookie exists
-            try {
-                const res = await EchoTraceAPI.get('auth/session');
-                if (res && res.success && res.user) {
-                    sessionStorage.setItem('echotrace_user', JSON.stringify(res.user));
-                    sessionStorage.setItem('echotrace_cookie_session', 'true');
-                    sessionStorage.setItem('echotrace_token_written_at', String(Date.now()));
-                    window.dispatchEvent(new Event('authChange'));
-                    return true;
-                }
-            } catch (_) {
-                // Not authenticated or network error
-            }
             return false;
         })();
         return initPromise;
@@ -204,6 +190,14 @@ const EchoTraceAuth = (() => {
                 new_password: newPassword
             });
             if (res.success) {
+                localStorage.removeItem('echotrace_token');
+                localStorage.removeItem('echotrace_user');
+                sessionStorage.removeItem('echotrace_token');
+                sessionStorage.removeItem('echotrace_user');
+                sessionStorage.removeItem('echotrace_cookie_session');
+                sessionStorage.removeItem('echotrace_token_written_at');
+                try { await EchoTraceAPI.post('auth/logout', {}); } catch (_) { }
+                window.dispatchEvent(new Event('authChange'));
                 return { success: true, message: res.message };
             }
             return { success: false, error: res.error || "Failed to update password" };

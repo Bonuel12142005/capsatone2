@@ -108,8 +108,18 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && resultsModal?.classList.contains('flex')) closeResultsModal();
+        if (event.key === 'Escape' && document.getElementById('paste-reviews-modal')?.classList.contains('flex')) closePasteReviewsModal();
         if (event.key === 'Escape' && document.getElementById('history-delete-modal')?.classList.contains('flex')) closeHistoryDeleteModal();
         if (event.key === 'Escape' && document.getElementById('notifications-clear-modal')?.classList.contains('flex')) closeClearNotificationsModal();
+        if (event.key === 'Escape' && !document.getElementById('notif-dropdown')?.classList.contains('hidden')) closeNotificationsDropdown();
+    });
+    document.addEventListener('click', (event) => {
+        const dropdown = document.getElementById('notif-dropdown');
+        const wrapper = document.getElementById('notif-bell-wrapper');
+        if (!dropdown || dropdown.classList.contains('hidden')) return;
+        if (wrapper && !wrapper.contains(event.target)) {
+            closeNotificationsDropdown();
+        }
     });
     document.getElementById('history-delete-modal')?.addEventListener('click', (event) => {
         if (event.target === event.currentTarget) closeHistoryDeleteModal();
@@ -170,7 +180,7 @@ const initApp = async () => {
     }
 
     // Render Icons
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 
     // Check initial auth
     updateNavbar();
@@ -231,7 +241,7 @@ const updateNavbar = () => {
         document.querySelectorAll('.admin-only').forEach(el => el.classList.add('hidden'));
     }
 
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 const toggleMobileMenu = () => {
@@ -240,6 +250,8 @@ const toggleMobileMenu = () => {
     if (!sidebar || !panel) return;
 
     if (sidebar.classList.contains('hidden')) {
+        // Close notifications dropdown if open before opening mobile drawer
+        if (typeof closeNotificationsDropdown === 'function') closeNotificationsDropdown();
         // Open Mobile Sidebar
         sidebar.classList.remove('hidden');
         document.documentElement.classList.add('overflow-hidden');
@@ -261,7 +273,7 @@ const toggleMobileMenu = () => {
     }
 
     // Ensure Lucide icon elements render inside the sidebar
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 const navigateTo = (pageName, params = '') => {
@@ -334,7 +346,7 @@ const showSection = (sectionId) => {
     activeSec.classList.remove('hidden');
 
     // Update active nav link styles if necessary
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 // --- AUTHENTICATION ACTIONS ---
@@ -1072,6 +1084,21 @@ const loadDashboardData = async () => {
             if (statScansEl) statScansEl.textContent = totalScans;
             if (statFakesEl) statFakesEl.textContent = fakeCount;
             if (statGenuinesEl) statGenuinesEl.textContent = genuineCount;
+
+            // Update Recent Audit History top summary cards
+            let uncertainCount = 0;
+            allScans.forEach(s => { uncertainCount += parseInt(s.uncertain_count || 0); });
+            const totalReviewsAnalyzed = fakeCount + genuineCount + uncertainCount;
+            const avgTrustScore = totalScans > 0
+                ? (allScans.reduce((sum, s) => sum + parseFloat(s.trust_score || 0), 0) / totalScans)
+                : 0;
+
+            const recentTotalScansEl = document.getElementById('recent-history-total-scans');
+            const recentAvgTrustEl = document.getElementById('recent-history-avg-trust');
+            const recentTotalReviewsEl = document.getElementById('recent-history-total-reviews');
+            if (recentTotalScansEl) recentTotalScansEl.textContent = totalScans;
+            if (recentAvgTrustEl) recentAvgTrustEl.textContent = totalScans > 0 ? `${avgTrustScore.toFixed(2)}%` : '0.0%';
+            if (recentTotalReviewsEl) recentTotalReviewsEl.textContent = totalReviewsAnalyzed;
         } catch (statErr) {
             console.warn('[EchoTrace] Stats computation warning:', statErr);
         }
@@ -1184,16 +1211,16 @@ const populateHistoryTable = (scans) => {
         });
 
         tr.innerHTML = `
-            <td class="p-4"><input type="checkbox" aria-label="Select audit record" data-history-scan-id="${safeScanId}" ${selectedHistoryScanIds.has(safeScanId) ? 'checked' : ''} onchange="toggleHistoryScanSelection('${safeScanId}', this.checked)" class="accent-emeraldGreen"></td>
-            <td class="p-4">${platformBadge}</td>
-            <td class="p-4 font-semibold text-white max-w-xs truncate">${safeProductTitle}</td>
-            <td class="p-4 font-bold ${trustClass}">${trustPct.toFixed(2)}%</td>
-            <td class="p-4 text-rose-400">${s.fake_count || 0} / ${parseInt(s.fake_count || 0) + parseInt(s.genuine_count || 0) + parseInt(s.uncertain_count || 0)}</td>
-            <td class="p-4 text-gray-400 text-xs">${date}</td>
-            <td class="p-4 text-center">
+            <td class="p-3.5 sm:p-4 whitespace-nowrap"><input type="checkbox" aria-label="Select audit record" data-history-scan-id="${safeScanId}" ${selectedHistoryScanIds.has(safeScanId) ? 'checked' : ''} onchange="toggleHistoryScanSelection('${safeScanId}', this.checked)" class="accent-emeraldGreen"></td>
+            <td class="p-3.5 sm:p-4 whitespace-nowrap">${platformBadge}</td>
+            <td class="p-3.5 sm:p-4 font-semibold text-white max-w-[220px] sm:max-w-xs truncate" title="${safeProductTitle}">${safeProductTitle}</td>
+            <td class="p-3.5 sm:p-4 font-bold whitespace-nowrap ${trustClass}">${trustPct.toFixed(2)}%</td>
+            <td class="p-3.5 sm:p-4 text-rose-400 whitespace-nowrap">${s.fake_count || 0} / ${parseInt(s.fake_count || 0) + parseInt(s.genuine_count || 0) + parseInt(s.uncertain_count || 0)}</td>
+            <td class="p-3.5 sm:p-4 text-gray-400 text-xs whitespace-nowrap">${date}</td>
+            <td class="p-3.5 sm:p-4 text-center whitespace-nowrap">
                 <div class="flex items-center justify-center gap-2">
-                    <button onclick="openDashboardFullReport('${safeScanId}')" class="text-xs bg-emeraldGreen/10 border border-emeraldGreen/30 text-emeraldGreen px-3 py-1 rounded-lg hover:bg-emeraldGreen hover:text-white transition-all">View Report</button>
-                    <button type="button" onclick="deleteScan('${safeScanId}', this)" data-delete-scan-id="${safeScanId}" class="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-300 px-3 py-1 rounded-lg hover:bg-rose-500 hover:text-white transition-all disabled:opacity-50 disabled:cursor-wait">Delete</button>
+                    <button type="button" onclick="openDashboardFullReport('${safeScanId}')" class="text-xs bg-emeraldGreen/10 border border-emeraldGreen/30 text-emeraldGreen px-3 py-1.5 rounded-lg hover:bg-emeraldGreen hover:text-white transition-all whitespace-nowrap">View Report</button>
+                    <button type="button" onclick="deleteScan('${safeScanId}', this)" data-delete-scan-id="${safeScanId}" class="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-300 px-3 py-1.5 rounded-lg hover:bg-rose-500 hover:text-white transition-all disabled:opacity-50 disabled:cursor-wait whitespace-nowrap">Delete</button>
                 </div>
             </td>
         `;
@@ -1219,8 +1246,8 @@ const populateHistoryTable = (scans) => {
                 </div>
             </div>
             
-            <div class="flex justify-between items-center">
-                <div class="flex items-center space-x-4 text-xs">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                     <div>
                         <span class="text-rose-400 font-semibold">${s.fake_count || 0}</span>
                         <span class="text-gray-500">fake</span>
@@ -1236,11 +1263,11 @@ const populateHistoryTable = (scans) => {
                         <span class="text-gray-500">uncertain</span>
                     </div>
                 </div>
-                <div class="flex items-center gap-2">
-                    <button onclick="openDashboardFullReport('${safeScanId}')" class="text-xs bg-emeraldGreen/10 border border-emeraldGreen/30 text-emeraldGreen px-3 py-1.5 rounded-lg hover:bg-emeraldGreen hover:text-white transition-all flex items-center space-x-1">
+                <div class="grid w-full grid-cols-2 gap-2 sm:w-auto sm:flex sm:items-center">
+                    <button onclick="openDashboardFullReport('${safeScanId}')" class="history-card-action text-xs bg-emeraldGreen/10 border border-emeraldGreen/30 text-emeraldGreen px-3 py-2 rounded-lg hover:bg-emeraldGreen hover:text-white transition-all flex items-center justify-center space-x-1 min-h-11 whitespace-nowrap">
                         <span>View Report</span><i data-lucide="arrow-right" class="w-3 h-3"></i>
                     </button>
-                    <button type="button" onclick="deleteScan('${safeScanId}', this)" data-delete-scan-id="${safeScanId}" class="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-300 px-3 py-1.5 rounded-lg hover:bg-rose-500 hover:text-white transition-all disabled:opacity-50 disabled:cursor-wait">Delete</button>
+                    <button type="button" onclick="deleteScan('${safeScanId}', this)" data-delete-scan-id="${safeScanId}" class="history-card-action text-xs bg-rose-500/10 border border-rose-500/30 text-rose-300 px-3 py-2 rounded-lg hover:bg-rose-500 hover:text-white transition-all disabled:opacity-50 disabled:cursor-wait min-h-11 whitespace-nowrap">Delete</button>
                 </div>
             </div>
         `;
@@ -1307,9 +1334,9 @@ const showInstallInstructions = () => {
 const showNotification = (message, type = 'info') => {
     // Create notification element
     const notification = document.createElement('div');
-    notification.className = `fixed top-4 right-4 z-50 p-4 rounded-xl shadow-2xl border transition-all duration-300 transform translate-x-full ${type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' :
-            type === 'error' ? 'bg-rose-500/10 border-rose-500/30 text-rose-400' :
-                'bg-sky-500/10 border-sky-500/30 text-sky-400'
+    notification.className = `fixed top-20 sm:top-4 right-4 max-w-[calc(100vw-2rem)] z-[220] p-4 rounded-xl shadow-2xl border bg-black transition-all duration-300 transform translate-x-full ${type === 'success' ? 'border-emerald-500/50 text-emerald-300' :
+            type === 'error' ? 'border-rose-500/50 text-rose-300' :
+                'border-sky-500/50 text-sky-300'
         }`;
 
     notification.innerHTML = `
@@ -2104,6 +2131,17 @@ const runOcrExtractionPipeline = async (files) => {
         extractedDuplicatesRemoved = Number(result.duplicates_removed || 0);
         extractedOcrWarnings = Array.isArray(result.warnings) ? result.warnings : [];
 
+        const platformSelect = document.getElementById('screenshot-product-platform');
+        const detectedPlatform = String(result.platform || 'unknown').toLowerCase();
+        const platformConfidence = Number(result.platform_confidence || 0);
+        if (platformSelect && platformSelect.value === 'auto' && detectedPlatform !== 'unknown' && platformConfidence >= 70) {
+            const matchingOption = Array.from(platformSelect.options).find(option => option.value === detectedPlatform);
+            if (matchingOption) platformSelect.value = detectedPlatform;
+        }
+        if (detectedPlatform === 'unknown' || platformConfidence < 70) {
+            extractedOcrWarnings.push('Marketplace could not be identified confidently from the screenshot. Verify the platform before analysis.');
+        }
+
         if (!extractedReviews.length) {
             throw new Error('No customer review text was detected. Nothing was saved.');
         }
@@ -2126,6 +2164,9 @@ const runOcrExtractionPipeline = async (files) => {
     } finally {
         isOcrExtracting = false;
         screenshotOcrController = null;
+        // Every terminal OCR outcome must clear the progress UI, including
+        // successful responses. The result panel remains available for review.
+        hideOcrProgress();
         if (extractBtn) extractBtn.disabled = false;
         if (cancelBtn) cancelBtn.classList.add('hidden');
         if (window.lucide) lucide.createIcons();
@@ -2641,7 +2682,8 @@ const parseManualReviewText = (raw) => {
         const parsed = JSON.parse(text);
         return Array.isArray(parsed) ? parsed : [];
     }
-    return text.split(/\n\s*\n/).map((entry, index) => ({ id: `paste-${index + 1}`, text: entry.trim() })).filter(review => review.text);
+    const parsed = window.EchoTraceReviewParser?.parse(text);
+    return Array.isArray(parsed?.validReviews) ? parsed.validReviews : [];
 };
 
 const updatePasteTabStats = () => {
@@ -2919,6 +2961,11 @@ const openManualScanReport = () => { if (manualScanResult?.scan_id) { closeScanM
 
 // --- REPORT ANALYSIS ACTIONS ---
 
+const setResultsModalScrollLock = (locked) => {
+    document.documentElement.classList.toggle('echotrace-modal-open', Boolean(locked));
+    document.body.classList.toggle('echotrace-modal-open', Boolean(locked));
+};
+
 const closeResultsModal = () => {
     const modal = document.getElementById('results-modal');
     if (modal) {
@@ -2926,11 +2973,13 @@ const closeResultsModal = () => {
         modal.classList.remove('flex');
         modal.removeAttribute('aria-busy');
     }
+    setResultsModalScrollLock(false);
 };
 
 const showReportModalStatus = (message, isError = false) => {
     const modal = document.getElementById('results-modal');
     const status = document.getElementById('modal-report-status');
+    const modalBody = document.getElementById('results-modal-body');
     if (!modal || !status) return;
     status.className = `p-4 rounded-xl border text-sm ${isError ? 'bg-rose-500/10 border-rose-500/30 text-rose-300' : 'bg-sky-500/10 border-sky-500/30 text-sky-300'}`;
     status.textContent = message;
@@ -2939,6 +2988,8 @@ const showReportModalStatus = (message, isError = false) => {
     modal.classList.remove('hidden');
     modal.classList.add('flex');
     modal.setAttribute('aria-busy', isError ? 'false' : 'true');
+    setResultsModalScrollLock(true);
+    if (modalBody) modalBody.scrollTop = 0;
 };
 
 const PRODUCT_IMAGE_PLACEHOLDER = 'assets/product-placeholder.svg';
@@ -2991,8 +3042,12 @@ const openDashboardFullReport = async (scanId) => {
     loadingReportScanId = scanId;
     const requestId = ++reportRequestSequence;
     sessionStorage.setItem('echotrace_selected_scan_id', String(scanId));
-    if (window.location.hash !== '#dashboard') navigateTo('dashboard');
-    else loadDashboardData();
+    const currentRoutePage = (window.location.hash.substring(1) || 'landing').split('?')[0];
+    if (!['dashboard', 'audit-history', 'admin'].includes(currentRoutePage)) {
+        navigateTo('dashboard');
+    } else if (currentRoutePage === 'dashboard' && (!allScans || allScans.length === 0)) {
+        loadDashboardData();
+    }
 
     const modal = document.getElementById('results-modal');
     if (modal) modal.dataset.scanId = String(scanId);
@@ -3140,24 +3195,24 @@ const renderAnalyzedReviews = () => {
             tr.appendChild(td);
             return td;
         };
-        appendCell(String(sequence), 'p-3 text-gray-500');
-        const textCell = appendCell(review.review_text || 'No review text stored.', 'p-3 text-gray-200 min-w-[300px] max-w-xl whitespace-normal');
+        appendCell(String(sequence), 'p-3 text-gray-500 whitespace-nowrap');
+        const textCell = appendCell(review.review_text || 'No review text stored.', 'p-3 text-gray-200 min-w-[260px] max-w-md modal-review-wrap-cell whitespace-normal leading-relaxed');
         textCell.title = review.review_text || '';
-        appendCell(review.rating !== null && review.rating !== '' ? `${review.rating}/5` : 'Not available');
+        appendCell(review.rating !== null && review.rating !== '' ? `${review.rating}/5` : 'Not available', 'p-3 text-gray-300 whitespace-nowrap');
 
         const classCell = document.createElement('td');
-        classCell.className = 'p-3';
+        classCell.className = 'p-3 whitespace-nowrap';
         const badge = document.createElement('span');
-        badge.className = `inline-flex px-2 py-1 rounded-full border font-semibold ${status.classes}`;
+        badge.className = `inline-flex px-2 py-1 rounded-full border font-semibold whitespace-nowrap ${status.classes}`;
         badge.textContent = status.label;
         classCell.appendChild(badge);
         tr.appendChild(classCell);
 
         appendCell(score === null ? 'Not provided' : `${score.toFixed(1)}% fake probability`, 'p-3 text-gray-300 whitespace-nowrap');
         const detailCell = document.createElement('td');
-        detailCell.className = 'p-3 min-w-[180px]';
+        detailCell.className = 'p-3 min-w-[180px] max-w-xs modal-review-wrap-cell';
         const summary = document.createElement('p');
-        summary.className = 'text-gray-400 line-clamp-2';
+        summary.className = 'text-gray-400 line-clamp-2 break-words';
         summary.textContent = details.length ? details.join(' · ') : 'No additional analysis details provided.';
         const button = document.createElement('button');
         button.type = 'button';
@@ -3404,11 +3459,12 @@ const showResultsModal = (report) => {
     const strengthsList = Array.isArray(report.summary_strengths) ? report.summary_strengths : [];
     strengthsList.forEach(s => {
         const li = document.createElement('li');
-        li.className = 'flex items-start space-x-2';
+        li.className = 'flex items-start space-x-2 min-w-0';
         const bullet = document.createElement('span');
-        bullet.className = 'text-emerald-400 mt-1';
+        bullet.className = 'text-emerald-400 mt-1 shrink-0';
         bullet.textContent = '•';
         const text = document.createElement('span');
+        text.className = 'min-w-0 break-words';
         text.textContent = String(s);
         li.append(bullet, text);
         strengthsUl.appendChild(li);
@@ -3418,11 +3474,12 @@ const showResultsModal = (report) => {
     const weaknessesList = Array.isArray(report.summary_weaknesses) ? report.summary_weaknesses : [];
     weaknessesList.forEach(w => {
         const li = document.createElement('li');
-        li.className = 'flex items-start space-x-2';
+        li.className = 'flex items-start space-x-2 min-w-0';
         const bullet = document.createElement('span');
-        bullet.className = 'text-amber-400 mt-1';
+        bullet.className = 'text-amber-400 mt-1 shrink-0';
         bullet.textContent = '•';
         const text = document.createElement('span');
+        text.className = 'min-w-0 break-words';
         text.textContent = String(w);
         li.append(bullet, text);
         weaknessesUl.appendChild(li);
@@ -3451,12 +3508,12 @@ const showResultsModal = (report) => {
     } else {
         flaggedReviews.forEach(review => {
             const div = document.createElement('div');
-            div.className = 'p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-lg text-xs';
+            div.className = 'p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-lg text-xs min-w-0';
             const label = document.createElement('div');
             label.className = 'font-semibold mb-1';
             label.textContent = 'Potentially Fake';
             const text = document.createElement('p');
-            text.className = 'text-gray-300 whitespace-pre-wrap';
+            text.className = 'text-gray-300 whitespace-pre-wrap break-words';
             text.textContent = review.review_text || 'No review text stored.';
             div.append(label, text);
             flaggedReviewsContainer.appendChild(div);
@@ -3473,9 +3530,12 @@ const showResultsModal = (report) => {
     closeModalReviewDetail();
     renderAnalyzedReviews();
 
-    // Show modal
+    // Show modal and lock background scrolling
     modal.classList.remove('hidden');
     modal.classList.add('flex');
+    setResultsModalScrollLock(true);
+    const modalBody = document.getElementById('results-modal-body');
+    if (modalBody) modalBody.scrollTop = 0;
 
     // Initialize icons
     if (typeof lucide !== 'undefined') {
@@ -3842,7 +3902,7 @@ const populateReportReviews = (reviews) => {
         listContainer.appendChild(card);
     });
 
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 const filterReportReviews = () => {
@@ -3965,12 +4025,26 @@ const renderNotifications = () => {
     if (!notificationItems.length) { list.innerHTML = '<p class="text-xs text-gray-500 text-center py-5">No notifications yet</p>'; return; }
     list.innerHTML = notificationItems.map(item => {
         const unread = Number(item.is_read) === 0;
-        const action = item.scan_id ? `<button type="button" onclick="openNotificationReport(${Number(item.id)}, '${String(item.scan_id)}')" class="mt-2 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300">View Full Report</button>` : '';
-        return `<article class="relative rounded-lg border ${unread ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-glassBorder bg-white/[.02]'} p-3 transition-colors hover:bg-white/[.05]">
-            <button type="button" onclick="deleteNotification(${Number(item.id)})" aria-label="Delete notification" class="absolute right-2 top-2 text-gray-500 hover:text-rose-300">×</button>
-            <button type="button" onclick="readNotification(${Number(item.id)})" class="w-full pr-5 text-left">
-                <div class="flex gap-2"><i data-lucide="${notificationIcon(item.type)}" class="mt-0.5 w-4 h-4 ${unread ? 'text-emerald-400' : 'text-gray-500'}"></i><div><p class="text-xs font-semibold text-gray-100">${escapeNotificationText(item.title || 'EchoTrace update')}</p><p class="mt-1 text-[11px] leading-4 text-gray-400">${escapeNotificationText(item.message)}</p><p class="mt-1 text-[10px] text-gray-500">${new Date(item.created_at).toLocaleString()}</p></div></div>
-            </button>${action}</article>`;
+        const createdDate = item.created_at ? new Date(item.created_at) : null;
+        const timestampLabel = createdDate && !Number.isNaN(createdDate.getTime()) ? createdDate.toLocaleString() : '';
+        const action = item.scan_id ? `<button type="button" onclick="openNotificationReport(${Number(item.id)}, '${String(item.scan_id)}')" class="notification-report-action text-[11px] text-emerald-400 hover:text-emerald-300"><i data-lucide="external-link" class="h-3.5 w-3.5 shrink-0"></i><span>View Full Report</span></button>` : '';
+        return `<article class="notification-item ${unread ? 'notification-item-unread' : ''} rounded-xl p-3 transition-colors">
+            <div class="notification-item-row">
+                <button type="button" onclick="readNotification(${Number(item.id)})" class="notification-read-btn">
+                    <i data-lucide="${notificationIcon(item.type)}" class="mt-0.5 h-5 w-5 shrink-0 ${unread ? 'text-emerald-400' : 'text-cyan-400/70'}"></i>
+                    <div class="min-w-0 flex-1 space-y-1">
+                        <div class="flex items-start justify-between gap-2">
+                            <p class="notification-title break-words text-xs font-semibold leading-snug">${escapeNotificationText(item.title || 'EchoTrace update')}</p>
+                            ${unread ? '<span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-emerald-400" aria-label="Unread"></span>' : ''}
+                        </div>
+                        <p class="notification-message break-words text-xs leading-relaxed">${escapeNotificationText(item.message)}</p>
+                        ${timestampLabel ? `<p class="notification-timestamp break-words text-[11px] leading-4">${escapeNotificationText(timestampLabel)}</p>` : ''}
+                    </div>
+                </button>
+                <button type="button" onclick="deleteNotification(${Number(item.id)})" aria-label="Delete notification" title="Delete notification" class="notification-delete-btn text-gray-400 hover:text-rose-300">
+                    <i data-lucide="x" class="h-4 w-4"></i>
+                </button>
+            </div>${action}</article>`;
     }).join('');
     if (window.lucide) lucide.createIcons();
 };
@@ -3989,9 +4063,24 @@ const loadNotifications = async (forceList = false) => {
     finally { notificationRequestActive = false; }
 };
 
-const toggleNotifications = () => { const dropdown = document.getElementById('notif-dropdown'); dropdown.classList.toggle('hidden'); if (!dropdown.classList.contains('hidden')) loadNotifications(true); };
+const closeNotificationsDropdown = () => {
+    const dropdown = document.getElementById('notif-dropdown');
+    const bellBtn = document.getElementById('notif-bell-btn');
+    if (dropdown) dropdown.classList.add('hidden');
+    if (bellBtn) bellBtn.setAttribute('aria-expanded', 'false');
+};
+
+const toggleNotifications = () => {
+    const dropdown = document.getElementById('notif-dropdown');
+    const bellBtn = document.getElementById('notif-bell-btn');
+    if (!dropdown) return;
+    const willOpen = dropdown.classList.contains('hidden');
+    dropdown.classList.toggle('hidden', !willOpen);
+    if (bellBtn) bellBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    if (willOpen) loadNotifications(true);
+};
 const readNotification = async (id) => { const item = notificationItems.find(n => Number(n.id) === Number(id)); if (!item || Number(item.is_read)) return; try { await EchoTraceAPI.patch('notifications/read', { id }); item.is_read = 1; item.read_at = new Date().toISOString(); updateNotificationBadge(notificationItems.filter(n => Number(n.is_read) === 0).length); renderNotifications(); } catch (error) { showNotification(error.message || 'Could not mark notification as read.', 'error'); } };
-const openNotificationReport = async (id, scanId) => { await readNotification(id); openDashboardFullReport(scanId); };
+const openNotificationReport = async (id, scanId) => { closeNotificationsDropdown(); await readNotification(id); openDashboardFullReport(scanId); };
 const clearNotifs = async () => { try { await EchoTraceAPI.patch('notifications/read-all', {}); notificationItems.forEach(n => n.is_read = 1); updateNotificationBadge(0); renderNotifications(); showNotification('Notifications marked as read.', 'success'); } catch (error) { showNotification(error.message || 'Could not update notifications.', 'error'); } };
 const deleteNotification = async (id) => { try { await EchoTraceAPI.delete('notifications/delete', { id }); notificationItems = notificationItems.filter(n => Number(n.id) !== Number(id)); updateNotificationBadge(notificationItems.filter(n => Number(n.is_read) === 0).length); renderNotifications(); } catch (error) { showNotification(error.message || 'Could not delete notification.', 'error'); } };
 const clearAllNotifs = () => { document.getElementById('notifications-clear-modal')?.classList.replace('hidden', 'flex'); if (window.lucide) lucide.createIcons(); };
@@ -4784,7 +4873,7 @@ const populateAdminHistory = (scans) => {
         tbody.appendChild(tr);
     });
 
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 let adminCachedUsers = [];
@@ -5337,6 +5426,7 @@ const triggerRetraining = async () => {
     const results = document.getElementById('retrain-results');
 
     if (!msgEl) { console.warn('[triggerRetraining] #retrain-msg not found in DOM'); return; }
+    if (!window.confirm('Start a candidate AI retraining job? The active model will not be replaced automatically.')) return;
 
     // Show loading state
     msgEl.className = 'p-3 text-xs rounded-xl text-center bg-amber-500/10 text-amber-400';
@@ -5348,27 +5438,23 @@ const triggerRetraining = async () => {
 
     try {
         const res = await EchoTraceAPI.post('admin/ai/retrain');
-        if (res.success) {
-            msgEl.className = 'p-3 text-xs rounded-xl text-center bg-emerald-500/10 text-emerald-400';
-            msgEl.textContent = '✅ ' + (res.message || 'Candidate retraining job queued.');
-            const jobId = res.job?.job_id;
-            if (jobId) {
-                let terminal = false;
-                for (let attempt = 0; attempt < 180 && !terminal; attempt += 1) {
-                    await new Promise(resolve => setTimeout(resolve, 2000));
-                    const statusRes = await EchoTraceAPI.get(`admin/ai/retrain/status&job_id=${encodeURIComponent(jobId)}`);
-                    if (!statusRes.success) throw new Error(statusRes.error || 'Unable to retrieve training status.');
-                    const job = statusRes.job || {};
-                    terminal = ['Completed', 'Failed', 'Interrupted'].includes(job.status);
-                    msgEl.textContent = `⏳ ${job.status || 'Running'}`;
-                    if (terminal && job.status !== 'Completed') throw new Error(job.diagnostic || 'Candidate retraining failed.');
-                    if (terminal && job.metrics) res.metrics = job.metrics;
-                }
-                if (!terminal) throw new Error('Training status polling timed out.');
+        let finalRes = res;
+        if (res.success && res.job?.job_id) {
+            let job = res.job;
+            while (['Queued', 'Running', 'Evaluating'].includes(job.status)) {
+                msgEl.textContent = `Training job ${job.job_id} — ${job.status}.`;
+                await new Promise(resolve => setTimeout(resolve, 2000));
+                const statusRes = await EchoTraceAPI.get(`admin/ai/retrain/status&job_id=${encodeURIComponent(job.job_id)}`);
+                job = statusRes.job || job;
             }
+            finalRes = { success: job.status === 'Completed', message: job.status === 'Completed' ? 'Candidate model trained and validated. It was not activated.' : (job.error || 'Candidate retraining failed.'), metrics: job.metrics || {}, error: job.error };
+        }
+        if (finalRes.success) {
+            msgEl.className = 'p-3 text-xs rounded-xl text-center bg-emerald-500/10 text-emerald-400';
+            msgEl.textContent = '✅ ' + res.message;
 
             // Populate results panel
-            const m = res.metrics || {};
+            const m = finalRes.metrics || {};
             if (Object.keys(m).length > 0) {
                 const fmt = (v) => v !== undefined ? v + '%' : '—';
                 const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
@@ -5444,7 +5530,7 @@ const toggleTheme = () => {
     } else {
         icon.setAttribute('data-lucide', 'sun');
     }
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 // -------------------
@@ -5500,7 +5586,7 @@ const switchRagTab = (tabName) => {
         copilotBtn.className = 'px-4 py-2 rounded-lg font-bold text-gray-400 hover:text-white transition-all';
         loadRagKnowledgeBase();
     }
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 const fillRagQuery = (promptText) => {
@@ -5610,7 +5696,7 @@ const appendRagAssistantResponse = (ragData) => {
     msgDiv.append(icon, bubble);
     container.appendChild(msgDiv);
     container.scrollTop = container.scrollHeight;
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
 };
 
 const appendRagAssistantError = (errorMsg) => {
@@ -5986,21 +6072,21 @@ const populateAuditHistoryTable = () => {
         const totalReviews = fakeCount + genuineCount + uncertainCount;
 
         tr.innerHTML = `
-            <td class="px-6 py-4">${platformBadge}</td>
-            <td class="px-6 py-4 font-semibold text-white max-w-xs truncate" title="${safeProductTitle}">${safeProductTitle}</td>
-            <td class="px-6 py-4 font-bold ${trustClass}">${trustPct.toFixed(2)}%</td>
-            <td class="px-6 py-4 text-gray-400 text-xs">
+            <td class="px-4 sm:px-6 py-4 whitespace-nowrap">${platformBadge}</td>
+            <td class="px-4 sm:px-6 py-4 font-semibold text-white max-w-[220px] sm:max-w-xs truncate" title="${safeProductTitle}">${safeProductTitle}</td>
+            <td class="px-4 sm:px-6 py-4 font-bold whitespace-nowrap ${trustClass}">${trustPct.toFixed(2)}%</td>
+            <td class="px-4 sm:px-6 py-4 text-gray-400 text-xs whitespace-nowrap">
                 <span class="text-rose-400">${fakeCount}</span> suspicious / <span class="text-emerald-400">${genuineCount}</span> genuine / <span class="text-amber-400">${uncertainCount}</span> uncertain
             </td>
-            <td class="px-6 py-4 text-gray-400 text-xs">${date}</td>
-            <td class="px-6 py-4">
+            <td class="px-4 sm:px-6 py-4 text-gray-400 text-xs whitespace-nowrap">${date}</td>
+            <td class="px-4 sm:px-6 py-4 whitespace-nowrap">
                 <span class="px-2 py-1 text-[10px] font-bold rounded-lg ${riskClass}">
                     ${safeRiskLevel}
                 </span>
             </td>
-            <td class="px-6 py-4 text-center">
-                <button type="button" class="audit-history-view text-xs bg-emeraldGreen/10 border border-emeraldGreen/30 text-emeraldGreen px-3 py-1 rounded-lg hover:bg-emeraldGreen hover:text-white transition-all">
-                    View
+            <td class="px-4 sm:px-6 py-4 text-center whitespace-nowrap">
+                <button type="button" class="audit-history-view text-xs bg-emeraldGreen/10 border border-emeraldGreen/30 text-emeraldGreen px-3 py-1.5 rounded-lg hover:bg-emeraldGreen hover:text-white transition-all whitespace-nowrap">
+                    View Report
                 </button>
             </td>
         `;
@@ -6154,12 +6240,16 @@ const openPasteReviewsModal = () => {
     const modal = document.getElementById('paste-reviews-modal');
     if (modal) {
         modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setResultsModalScrollLock(true);
         dismissPasteReviewsError();
         // Check if clipboard read is supported and update button
         const clipBtn = document.getElementById('paste-btn-clipboard');
         if (clipBtn) {
-            clipBtn.style.display = (navigator?.clipboard?.readText) ? 'flex' : 'none';
+            clipBtn.style.display = (navigator?.clipboard?.readText) ? 'inline-flex' : 'none';
         }
+        const body = document.getElementById('paste-reviews-body');
+        if (body && !pasteReviewsScanResult) body.scrollTop = 0;
         if (window.lucide) lucide.createIcons();
     }
 };
@@ -6168,7 +6258,10 @@ const closePasteReviewsModal = () => {
     const modal = document.getElementById('paste-reviews-modal');
     if (modal) {
         modal.classList.add('hidden');
+        modal.classList.remove('flex');
     }
+    const resultsOpen = document.getElementById('results-modal')?.classList.contains('flex');
+    if (!resultsOpen) setResultsModalScrollLock(false);
 };
 
 const dismissPasteReviewsError = () => {
@@ -6273,18 +6366,19 @@ const renderPasteReviewsPreview = (reviews) => {
 
     section.classList.remove('hidden');
     list.innerHTML = reviews.map((r, idx) => `
-        <div class="glass-panel p-3 rounded-xl border border-glassBorder flex items-start justify-between gap-3 text-xs group hover:border-cyan-500/30 transition-colors">
+        <div class="paste-preview-card p-3 rounded-xl flex items-start justify-between gap-2.5 text-xs group transition-colors min-w-0">
             <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2 mb-1">
-                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/10 text-cyan-300">
+                <div class="flex flex-wrap items-center gap-2 mb-1">
+                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
                         Review ${r.index || (idx + 1)}
                     </span>
-                    <span class="text-[10px] text-gray-500">${(r.text || '').length} chars</span>
+                    <span class="text-[10px] text-gray-400">${(r.text || '').length} chars</span>
                 </div>
-                <p class="text-gray-300 leading-relaxed break-words whitespace-pre-wrap">${escapeHtml(r.text || '')}</p>
+                <p class="text-gray-200 leading-relaxed break-words whitespace-pre-wrap">${escapeHtml(r.text || '')}</p>
             </div>
             <button type="button" onclick="removePastedReview(${idx})"
-                    class="text-gray-500 hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition-colors shrink-0"
+                    aria-label="Remove review ${r.index || (idx + 1)}"
+                    class="paste-remove-btn text-gray-400 hover:text-rose-300 hover:bg-rose-500/15 transition-colors shrink-0 -mr-1 -mt-1"
                     title="Remove this review">
                 <i data-lucide="x" class="w-4 h-4"></i>
             </button>
@@ -6457,16 +6551,16 @@ const renderPasteReviewsResult = (result) => {
             const conf = rawConf !== undefined && rawConf !== null ? `${Math.round(Number(rawConf) <= 1 ? rawConf * 100 : rawConf)}%` : '';
             const reasons = Array.isArray(r.fake_reasons) ? r.fake_reasons.join(', ') : (r.explanation || '');
             return `
-                <div class="glass-panel p-3 rounded-xl border border-glassBorder text-xs space-y-1.5">
-                    <div class="flex items-center justify-between">
-                        <span class="font-semibold text-gray-300">Review #${i + 1}</span>
+                <div class="paste-result-card p-3 rounded-xl text-xs space-y-1.5 min-w-0">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-semibold text-gray-100">Review #${i + 1}</span>
                         <div class="flex items-center gap-2">
-                            ${conf ? `<span class="text-[10px] text-gray-500 font-mono">${conf}</span>` : ''}
+                            ${conf ? `<span class="text-[10px] text-gray-400 font-mono">${conf}</span>` : ''}
                             <span class="px-2 py-0.5 rounded text-[10px] font-bold ${badgeClass}">${label}</span>
                         </div>
                     </div>
-                    <p class="text-gray-300 whitespace-pre-wrap">${escapeHtml(r.review_text || r.text || '')}</p>
-                    ${reasons ? `<p class="text-[11px] text-gray-500 italic mt-1 border-t border-glassBorder/50 pt-1">${escapeHtml(reasons)}</p>` : ''}
+                    <p class="text-gray-200 whitespace-pre-wrap break-words leading-relaxed">${escapeHtml(r.review_text || r.text || '')}</p>
+                    ${reasons ? `<p class="text-[11px] text-gray-400 italic mt-1 border-t border-gray-800 pt-1.5 break-words">${escapeHtml(reasons)}</p>` : ''}
                 </div>
             `;
         }).join('');

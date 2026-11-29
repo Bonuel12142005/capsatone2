@@ -58,7 +58,7 @@ const EchoTraceAPI = (() => {
                 const isLoginRequest = endpoint === 'auth/login' || endpoint === 'auth/session';
                 const tokenAge = Date.now() - (parseInt(sessionStorage.getItem('echotrace_token_written_at') || '0', 10));
                 const tokenJustWritten = tokenAge < 3000;
-                if (!isLoginRequest && !tokenJustWritten && (response.status === 401 || response.status === 403)) {
+                if (!isLoginRequest && !tokenJustWritten && response.status === 401) {
                     localStorage.removeItem('echotrace_token');
                     localStorage.removeItem('echotrace_user');
                     sessionStorage.removeItem('echotrace_token');
