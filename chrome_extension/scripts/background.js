@@ -51,8 +51,7 @@ function isEchoTraceDashboard(url) {
     try {
         const page = new URL(url);
         const isAllowedOrigin = [
-            'http://localhost', 'http://127.0.0.1',
-            'http://localhost:8000', 'http://127.0.0.1:8000'
+            'https://echotrace.site'
         ].includes(page.origin);
         const isAppPath = page.pathname === '/'
             || page.pathname.startsWith('/capsatone2/frontend/')
@@ -345,10 +344,7 @@ async function notifyDashboardTabsOfSavedScan(scanId) {
     if (!scanId) return;
     const tabs = await chrome.tabs.query({
         url: [
-            "http://localhost/*",
-            "http://127.0.0.1/*",
-            "http://localhost:8000/*",
-            "http://127.0.0.1:8000/*"
+            "https://echotrace.site/*"
         ]
     });
     const dashboardTabs = tabs.filter(tab => isEchoTraceDashboard(tab.url || ''));

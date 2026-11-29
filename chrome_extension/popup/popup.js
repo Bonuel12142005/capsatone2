@@ -1,7 +1,7 @@
 // chrome_extension/popup/popup.js
 // EchoTrace - Universal Multi-Platform Scanner Extension Popup
 
-const DEFAULT_API_URL = (typeof EchoTraceConfig !== "undefined") ? EchoTraceConfig.API_URL : "http://localhost/capsatone2/backend/api/index.php";
+const DEFAULT_API_URL = (typeof EchoTraceConfig !== "undefined") ? EchoTraceConfig.API_URL : "https://echotrace.site/backend/api/index.php";
 
 let currentReviewTarget = 10;
 let activeScanTabId = null;
