@@ -20,6 +20,10 @@ header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-W
 header("Access-Control-Max-Age: 86400");
 header("Content-Type: application/json; charset=UTF-8");
 
+$request_id = 'scan-' . bin2hex(random_bytes(8));
+$scan_stage = 'request_received';
+header('X-EchoTrace-Request-ID: ' . $request_id);
+
 if ($_SERVER['REQUEST_METHOD'] == 'OPTIONS') {
     http_response_code(200);
     exit(0);
@@ -60,6 +64,26 @@ AuthMiddleware::setDatabase($db);
 // 7. Parse Route Parameter
 $route = $_GET['route'] ?? '';
 $request_method = $_SERVER['REQUEST_METHOD'];
+$scan_stage = $route === 'scan/manual-reviews' ? 'manual_reviews_route' : 'route_dispatch';
+$sanitize_diagnostic = static function (string $message): string {
+    $message = preg_replace('/(authorization|bearer|cookie|password|secret|token|jwt|review_text|request_payload)\s*[:=].*/i', '[redacted]', $message) ?? '[unavailable]';
+    $message = preg_replace('/\s+/', ' ', $message) ?? '[unavailable]';
+    return substr(trim($message), 0, 240);
+};
+register_shutdown_function(static function () use (&$scan_stage, $request_id, $route, $sanitize_diagnostic): void {
+    $fatal = error_get_last();
+    if (!$fatal || !in_array($fatal['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) return;
+    error_log(json_encode([
+        'event' => 'scan_request_fatal',
+        'request_id' => $request_id,
+        'route' => $route,
+        'stage' => $scan_stage,
+        'exception_class' => 'PHP_FATAL',
+        'message' => $sanitize_diagnostic((string)$fatal['message']),
+        'source_file' => basename((string)$fatal['file']),
+        'line' => (int)$fatal['line'],
+    ], JSON_UNESCAPED_SLASHES));
+});
 $content_type = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
 $is_multipart = str_starts_with($content_type, 'multipart/form-data');
 $max_request_bytes = in_array($route, ['scan/screenshot-ocr', 'scan/uploaded-reviews'], true)
@@ -490,6 +514,7 @@ try {
                 echo json_encode(['success' => false, 'error_code' => 'scan_rate_limited', 'error' => 'Too many manual review submissions were requested. Wait a minute and retry.']);
                 break;
             }
+            $scan_stage = 'manual_reviews_controller';
             $response = (new ScanController($db))->scanManualReviews(
                 intval($currentUser['id']),
                 $input_data['url'] ?? '',
@@ -498,6 +523,7 @@ try {
                 (string)($input_data['source'] ?? 'manual'),
                 is_array($input_data['options'] ?? null) ? $input_data['options'] : []
             );
+            $scan_stage = 'manual_reviews_response';
             if (!$response['success']) http_response_code(intval($response['status'] ?? 422));
             unset($response['status']);
             echo json_encode($response);
@@ -1019,8 +1045,18 @@ try {
             echo json_encode(["success" => false, "error" => "Route not found: '$route'"]);
             break;
     }
-} catch (Exception $e) {
+} catch (Throwable $e) {
     http_response_code(500);
-    error_log('EchoTrace API server exception on route ' . ($route ?: 'unknown') . ': ' . $e->getMessage());
-    echo json_encode(["success" => false, "error" => "The server could not complete that request. Please try again later."]);
+    $diagnostic = [
+        'event' => 'scan_request_exception',
+        'request_id' => $request_id,
+        'route' => $route ?: 'unknown',
+        'stage' => $scan_stage,
+        'exception_class' => get_class($e),
+        'message' => $sanitize_diagnostic($e->getMessage()),
+        'source_file' => basename($e->getFile()),
+        'line' => $e->getLine(),
+    ];
+    error_log(json_encode($diagnostic, JSON_UNESCAPED_SLASHES));
+    echo json_encode(["success" => false, "error_code" => "request_failed", "request_id" => $request_id, "error" => "The server could not complete that request. Provide the request ID to the administrator."]);
 }
