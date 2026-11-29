@@ -1649,23 +1649,17 @@ def analyze():
 @app.route('/retrain', methods=['POST'])
 @service_auth_required
 def retrain():
-    """Retrain by delegating to train_model.py so model + vectorizer stay in sync."""
-    import subprocess, json as _json
-    try:
-        script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'train_model.py')
-        result = subprocess.run([sys.executable, script_path], capture_output=True, text=True)
-        if result.returncode != 0:
-            return jsonify({"success": False, "error": result.stderr[:300]}), 500
+    """Reject the superseded synchronous retraining contract.
 
-        # Reload classifier so new pkl files are used immediately
-        global classifier
-        from models.classifier import FakeReviewClassifier
-        classifier = FakeReviewClassifier()
-
-        return jsonify({"success": True, "message": "Model retrained and reloaded successfully."})
-    except Exception:
-        app.logger.exception('Model retraining failed')
-        return jsonify({"success": False, "error": "Model retraining failed"}), 500
+    Retraining must enter through ``/admin/ai/retrain`` so that the durable
+    registry, candidate validation, and explicit non-activation policy apply.
+    Keeping this route authenticated preserves the service boundary while
+    preventing legacy callers from training or replacing the active model.
+    """
+    return jsonify({
+        "success": False,
+        "error": "The legacy retrain endpoint is disabled. Use the Admin retraining workflow."
+    }), 410
 
 # Admin report generation endpoints
 @app.route('/admin/report/<report_type>', methods=['GET'])
