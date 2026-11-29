@@ -1,0 +1,46 @@
+name: Admin retrain registry MySQL integration
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'python_ai/retrain_registry.py'
+      - 'python_ai/db.py'
+      - 'database/migrations/20261129_add_ai_retrain_jobs.sql'
+      - 'tests/test_retrain_registry_mysql.py'
+      - '.github/workflows/retrain-registry-mysql.yml'
+
+jobs:
+  mysql-registry:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: echotrace_ci
+          MYSQL_USER: echotrace_ci
+          MYSQL_PASSWORD: echotrace_ci_password
+          MYSQL_ROOT_PASSWORD: ci_root_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      ECHOTRACE_ENV: ci
+      ECHOTRACE_DB_HOST: 127.0.0.1
+      ECHOTRACE_DB_PORT: 3306
+      ECHOTRACE_DB_NAME: echotrace_ci
+      ECHOTRACE_DB_USER: echotrace_ci
+      ECHOTRACE_DB_PASSWORD: echotrace_ci_password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CI database client
+        run: python -m pip install --disable-pip-version-check mysql-connector-python
+      - name: Run isolated MySQL registry integration tests
+        run: python -m unittest -v tests.test_retrain_registry_mysql

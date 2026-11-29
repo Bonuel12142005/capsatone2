@@ -1,10 +1,15 @@
 import os
 import sys
+import re
 import datetime
 import hashlib
 import hmac
 import bcrypt
 import json
+import pickle
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from functools import wraps
 import time
 import uuid
@@ -36,8 +41,72 @@ from rag.vector_store import VectorStore
 from rag.knowledge_base import initialize_default_knowledge_base
 from rag.rag_engine import RAGPipeline
 from ocr_pipeline import extract_reviews as extract_screenshot_reviews
+from retrain_registry import create_job as create_retrain_job, get_job as get_retrain_job, update_job as update_retrain_job, mark_stale_interrupted
 
 app = Flask(__name__)
+
+_retrain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='echotrace-retrain')
+_retrain_lock = threading.Lock()
+_retrain_futures = {}
+_RETRAIN_DIAGNOSTIC_LIMIT = 4000
+
+
+def _sanitize_retrain_diagnostic(value, limit=_RETRAIN_DIAGNOSTIC_LIMIT):
+    text = str(value or '')
+    text = re.sub(r'(?i)(password|secret|token|api[_-]?key|service[_-]?key)\s*[=:]\s*[^\s,;]+', r'\1=<redacted>', text)
+    text = re.sub(r'(?i)(authorization:\s*(?:bearer\s+)?)[^\s]+', r'\1<redacted>', text)
+    text = re.sub(r'(?i)([A-Za-z]:\\|/)(?:[^\s\\/]+[\\/])*[^\s\\/]+', '<path>', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[-limit:] if len(text) > limit else text
+
+
+def _retrain_job_snapshot(job):
+    if not job:
+        return None
+    result = dict(job)
+    for key, value in list(result.items()):
+        if isinstance(value, (datetime.datetime, datetime.date)):
+            result[key] = value.isoformat()
+    if 'metrics_json' in result:
+        result['metrics'] = result.pop('metrics_json') or {}
+    if result.get('diagnostic') and not result.get('error'):
+        result['error'] = result['diagnostic']
+    return result
+
+
+def _run_candidate_retraining(job_id, candidate_dir):
+    update_retrain_job(job_id, 'Running', started_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    try:
+        env = os.environ.copy()
+        env['ECHOTRACE_TRAINING_OUTPUT_DIR'] = str(candidate_dir)
+        script = Path(__file__).with_name('train_model.py')
+        result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
+                                timeout=int(os.environ.get('ECHOTRACE_RETRAIN_TIMEOUT', '900')))
+        if result.returncode != 0:
+            diagnostic = _sanitize_retrain_diagnostic(f'exit_code={result.returncode}; stderr={result.stderr}; stdout={result.stdout}')
+            app.logger.error('Candidate retraining subprocess failed: %s', diagnostic)
+            update_retrain_job(job_id, 'Failed', diagnostic=diagnostic, completed_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+            return
+        update_retrain_job(job_id, 'Evaluating')
+        required = [candidate_dir / name for name in ('fake_review_model.pkl', 'tfidf_vectorizer.pkl', 'training_metrics.json')]
+        if not all(path.is_file() and path.stat().st_size > 0 for path in required):
+            raise RuntimeError('Candidate artifacts are incomplete.')
+        with required[2].open(encoding='utf-8') as metrics_file:
+            metrics = json.load(metrics_file)
+        if not isinstance(metrics, dict) or not isinstance(metrics.get('test_accuracy'), (int, float)):
+            raise RuntimeError('Candidate evaluation metrics are invalid.')
+        with required[0].open('rb') as model_file:
+            pickle.load(model_file)
+        with required[1].open('rb') as vectorizer_file:
+            pickle.load(vectorizer_file)
+        update_retrain_job(job_id, 'Completed', validation='passed', metrics_json=json.dumps(metrics), completed_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    except subprocess.TimeoutExpired:
+        update_retrain_job(job_id, 'Failed', diagnostic='Training timed out; the active model was preserved.', completed_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    except Exception:
+        app.logger.exception('Candidate retraining job %s failed', job_id)
+        update_retrain_job(job_id, 'Failed', diagnostic='Candidate training or validation failed; the active model was preserved.', completed_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    finally:
+        _retrain_futures.pop(job_id, None)
 
 def hash_user_password(password):
     """Create a bcrypt hash compatible with PHP password_verify()."""
@@ -981,28 +1050,27 @@ def admin_ai_upload():
 @app.route('/admin/ai/retrain', methods=['POST'])
 @service_auth_required
 def admin_ai_retrain():
-    import subprocess
-    try:
-        script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'train_model.py')
-        result = subprocess.run([sys.executable, script_path], capture_output=True, text=True)
-        if result.returncode != 0:
-            app.logger.error('Model retraining exited with code %s: %s', result.returncode, result.stderr[:300])
-            return jsonify({"success": False, "error": "Model training did not complete."}), 500
+    mark_stale_interrupted()
+    job_id = uuid.uuid4().hex
+    candidate_dir = Path(os.path.dirname(os.path.abspath(__file__))) / 'models' / 'candidates' / job_id
+    with _retrain_lock:
+        job = create_retrain_job(job_id, str(candidate_dir))
+        if not job:
+            return jsonify({'success': False, 'error': 'Retraining registry is unavailable.'}), 503
+        if job.get('busy'):
+            return jsonify({'success': False, 'error': 'A retraining job is already running.'}), 409
+        _retrain_futures[job_id] = _retrain_executor.submit(_run_candidate_retraining, job_id, candidate_dir)
+    return jsonify({'success': True, 'message': 'Candidate retraining job queued.', 'job': _retrain_job_snapshot(job)}), 202
 
-        # Reload the classifier globally so changes take effect
-        global classifier
-        from models.classifier import FakeReviewClassifier
-        classifier = FakeReviewClassifier()
 
-        # Read the saved training metrics
-        metrics = load_training_metrics()
-        if not metrics:
-            return jsonify({"success": False, "error": "Training completed without a valid held-out evaluation."}), 500
-
-        return jsonify({"success": True, "message": "Model retrained successfully!", "metrics": metrics})
-    except Exception:
-        app.logger.exception('Model retraining failed')
-        return jsonify({"success": False, "error": "Model retraining failed"}), 500
+@app.route('/admin/ai/retrain/status', methods=['GET'])
+@service_auth_required
+def admin_ai_retrain_status():
+    job_id = request.args.get('job_id', '').strip()
+    job = get_retrain_job(job_id)
+    if not job:
+        return jsonify({'success': False, 'error': 'Training job was not found.'}), 404
+    return jsonify({'success': True, 'job': _retrain_job_snapshot(job)})
 
 @app.route('/admin/ai/test', methods=['POST'])
 @admin_login_required
