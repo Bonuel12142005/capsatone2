@@ -43,4 +43,4 @@ jobs:
       - name: Install CI database client
         run: python -m pip install --disable-pip-version-check mysql-connector-python
       - name: Run isolated MySQL registry integration tests
-        run: python -m unittest -v tests.test_retrain_registry_mysql
+        run: python -m unittest discover -s tests -p "test_retrain_registry_mysql.py" -v
