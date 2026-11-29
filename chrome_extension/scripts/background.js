@@ -238,6 +238,23 @@ async function openReportInDashboard(rawScanId, apiBase) {
     return { success: true, reused: false, tab_id: createdTab.id };
 }
 
+function safeApiFailure(problem, status) {
+    const raw = problem && typeof problem.error === 'string' ? problem.error : '';
+    const sanitized = raw
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[\u0000-\u001f\u007f]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const unsafe = /(authorization|bearer|cookie|password|secret|token|sqlstate|pdo|traceback|stack trace|database|internal server)/i;
+    const error = sanitized && !unsafe.test(sanitized)
+        ? sanitized.slice(0, 240)
+        : `Backend returned HTTP ${status}`;
+    const errorCode = problem && typeof problem.error_code === 'string' && /^[a-z0-9_.-]{1,80}$/i.test(problem.error_code)
+        ? problem.error_code
+        : null;
+    return { success: false, status, error_code: errorCode, error };
+}
+
 async function handleScan(data, items, sender) {
     const apiBase = EchoTraceConfig.API_URL;
     const token = items.auth_token || "";
@@ -289,10 +306,9 @@ async function handleScan(data, items, sender) {
 
         if (!res.ok) {
             const problem = await res.json().catch(() => null);
-            const failure = {
-                success: false,
-                error: res.status === 401 ? "LOGIN_REQUIRED" : (problem?.error || `Backend returned HTTP ${res.status}`)
-            };
+            const failure = res.status === 401
+                ? { success: false, status: 401, error_code: 'LOGIN_REQUIRED', error: 'LOGIN_REQUIRED' }
+                : safeApiFailure(problem, res.status);
             if (failure.error !== "LOGIN_REQUIRED") {
                 chrome.runtime.sendMessage({ action: "SCAN_ERROR", error: failure.error }).catch(() => { });
             }
