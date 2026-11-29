@@ -1,0 +1,80 @@
+name: Admin retrain registry MySQL integration
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'Implementation branch or commit to test'
+        required: true
+        type: string
+      expected_sha:
+        description: 'Expected full commit SHA for the selected implementation ref'
+        required: true
+        type: string
+
+jobs:
+  mysql-registry:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: echotrace_ci
+          MYSQL_USER: echotrace_ci
+          MYSQL_PASSWORD: echotrace_ci_password
+          MYSQL_ROOT_PASSWORD: ci_root_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      ECHOTRACE_ENV: ci
+      ECHOTRACE_DB_HOST: 127.0.0.1
+      ECHOTRACE_DB_PORT: 3306
+      ECHOTRACE_DB_NAME: echotrace_ci
+      ECHOTRACE_DB_USER: echotrace_ci
+      ECHOTRACE_DB_PASSWORD: echotrace_ci_password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CI database client
+        run: python -m pip install --disable-pip-version-check mysql-connector-python
+      - name: Verify selected implementation checkout
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          actual_sha="$(git rev-parse HEAD)"
+          test "$actual_sha" = "$EXPECTED_SHA"
+          test -f python_ai/retrain_registry.py
+          test -f database/migrations/20261129_add_ai_retrain_jobs.sql
+          test -f tests/test_retrain_registry_mysql.py
+          echo "TEST_CHECKOUT_SHA=$actual_sha"
+      - name: Verify non-empty test discovery
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover(
+              start_dir='tests', pattern='test_retrain_registry_mysql.py'
+          )
+          count = suite.countTestCases()
+          print(f'DISCOVERED_TEST_COUNT={count}')
+          if count == 0:
+              raise SystemExit('No MySQL registry integration tests discovered')
+          PY
+      - name: Run isolated MySQL registry integration tests
+        run: python -m unittest discover -s tests -p "test_retrain_registry_mysql.py" -v
