@@ -2,13 +2,15 @@ name: Admin retrain registry MySQL integration
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'python_ai/retrain_registry.py'
-      - 'python_ai/db.py'
-      - 'database/migrations/20261129_add_ai_retrain_jobs.sql'
-      - 'tests/test_retrain_registry_mysql.py'
-      - '.github/workflows/retrain-registry-mysql.yml'
+    inputs:
+      target_ref:
+        description: 'Implementation branch or commit to test'
+        required: true
+        type: string
+      expected_sha:
+        description: 'Expected full commit SHA for the selected implementation ref'
+        required: true
+        type: string
 
 jobs:
   mysql-registry:
@@ -37,10 +39,37 @@ jobs:
       ECHOTRACE_DB_PASSWORD: echotrace_ci_password
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install CI database client
         run: python -m pip install --disable-pip-version-check mysql-connector-python
+      - name: Verify selected implementation checkout
+        shell: bash
+        run: |
+          actual_sha="$(git rev-parse HEAD)"
+          test "$actual_sha" = "${{ inputs.expected_sha }}"
+          test -f python_ai/retrain_registry.py
+          test -f database/migrations/20261129_add_ai_retrain_jobs.sql
+          test -f tests/test_retrain_registry_mysql.py
+          echo "TEST_CHECKOUT_SHA=$actual_sha"
+      - name: Verify non-empty test discovery
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover(
+              start_dir='tests', pattern='test_retrain_registry_mysql.py'
+          )
+          count = suite.countTestCases()
+          print(f'DISCOVERED_TEST_COUNT={count}')
+          if count == 0:
+              raise SystemExit('No MySQL registry integration tests discovered')
+          PY
       - name: Run isolated MySQL registry integration tests
         run: python -m unittest discover -s tests -p "test_retrain_registry_mysql.py" -v
