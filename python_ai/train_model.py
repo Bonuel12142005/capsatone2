@@ -37,12 +37,13 @@ from sklearn.metrics import (
 )
 
 BASE_DIR        = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH      = os.path.join(BASE_DIR, 'models', 'fake_review_model.pkl')
-VECTORIZER_PATH = os.path.join(BASE_DIR, 'models', 'tfidf_vectorizer.pkl')
-METRICS_PATH    = os.path.join(BASE_DIR, 'models', 'training_metrics.json')
-METADATA_PATH   = os.path.join(BASE_DIR, 'models', 'model_metadata.json')
-CSV_V1          = os.path.join(BASE_DIR, 'synthetic_reviews.csv')
-CSV_V2          = os.path.join(BASE_DIR, 'synthetic_reviews_v2.csv')
+OUTPUT_DIR      = os.path.abspath(os.environ.get('ECHOTRACE_TRAIN_OUTPUT_DIR', os.path.join(BASE_DIR, 'models')))
+MODEL_PATH      = os.path.join(OUTPUT_DIR, 'fake_review_model.pkl')
+VECTORIZER_PATH = os.path.join(OUTPUT_DIR, 'tfidf_vectorizer.pkl')
+METRICS_PATH    = os.path.join(OUTPUT_DIR, 'training_metrics.json')
+METADATA_PATH   = os.path.join(OUTPUT_DIR, 'model_metadata.json')
+CSV_V1          = os.path.abspath(os.environ.get('ECHOTRACE_TRAIN_DATASET_V1', os.path.join(BASE_DIR, 'synthetic_reviews.csv')))
+CSV_V2          = os.path.abspath(os.environ.get('ECHOTRACE_TRAIN_DATASET_V2', os.path.join(BASE_DIR, 'synthetic_reviews_v2.csv')))
 
 
 # ── Model Architecture ────────────────────────────────────────────────────────

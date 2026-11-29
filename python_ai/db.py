@@ -1,4 +1,5 @@
 import os
+import sys
 import mysql.connector # type: ignore
 from mysql.connector import Error # type: ignore
 
@@ -8,13 +9,14 @@ def get_db_connection():
     try:
         connection = mysql.connector.connect(
             host=os.environ.get('ECHOTRACE_DB_HOST', '127.0.0.1'),
+            port=int(os.environ.get('ECHOTRACE_DB_PORT', '3306')),
             database=os.environ.get('ECHOTRACE_DB_NAME', 'echotrace'),
             user=os.environ.get('ECHOTRACE_DB_USER', 'root'),
             password=os.environ.get('ECHOTRACE_DB_PASSWORD', '')
         )
         return connection
     except Error as e:
-        print(f"Error while connecting to MySQL: {e}")
+        print(f"Error while connecting to MySQL: {e}", file=sys.stderr)
         return None
 
 def fetch_one(query: str, params: Any = None) -> Optional[dict[str, Any]]:
