@@ -37,10 +37,12 @@ def run_worker(code: str) -> dict:
 def run_registry_worker(operation: str, *args, **kwargs) -> dict:
     payload = json.dumps({'operation': operation, 'args': args, 'kwargs': kwargs})
     code = (
-        'import json, retrain_registry as r; '
+        'import datetime, json, retrain_registry as r; '
         f'payload = json.loads({payload!r}); '
         "result = getattr(r, payload['operation'])(*payload['args'], **payload['kwargs']); "
-        'print(json.dumps(result))'
+        'def encode(value): '
+        "return value.isoformat() if isinstance(value, (datetime.datetime, datetime.date)) else (_ for _ in ()).throw(TypeError(f'unsupported JSON value: {type(value).__name__}')); "
+        'print(json.dumps(result, default=encode))'
     )
     return run_worker(code)
 
