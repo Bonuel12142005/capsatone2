@@ -1058,6 +1058,15 @@ function injectFloatingButton() {
     });
 }
 
+function safeDisplayError(response) {
+    var raw = response && typeof response.error === 'string' ? response.error : '';
+    var message = raw.replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!message || /(authorization|bearer|cookie|password|secret|token|sqlstate|pdo|traceback|stack trace|database|internal server)/i.test(message)) {
+        message = response && response.error_code ? 'The server rejected the scan (' + String(response.error_code).slice(0, 80) + ').' : 'The scan could not be completed safely.';
+    }
+    return message.slice(0, 240);
+}
+
 function startScan(btn, targetArg) {
     var chosenTarget = targetArg ? parseInt(targetArg, 10) : (window.__echoTraceConfiguredTarget || 10);
     window.__echoTraceConfiguredTarget = chosenTarget;
@@ -1105,8 +1114,16 @@ function startScan(btn, targetArg) {
             ? self.crypto.randomUUID()
             : `scan-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+        console.debug('[EchoTrace] scan_request_start', { retry: Boolean(btn._retrying) });
         safeRuntimeSendMessage({ action: 'EXECUTE_SCAN', data: data }, function(response, runtimeError) {
             btn._scanning = false;
+            btn._retrying = false;
+            console.debug('[EchoTrace] scan_request_complete', {
+                success: Boolean(response && response.success),
+                status: response && response.status ? response.status : null,
+                error_code: response && response.error_code ? response.error_code : null,
+                runtime_error: Boolean(runtimeError)
+            });
 
             if (window.__echoTraceScanCancelled) {
                 setBtn(btn, 'ready');
@@ -1136,7 +1153,7 @@ function startScan(btn, targetArg) {
                 return;
             }
             if (!response.success) {
-                var errText = (response.error && response.error.length < 45) ? response.error : 'Analysis failed';
+                var errText = safeDisplayError(response);
                 setBtn(btn, 'error', null, 'Analysis could not be completed · View Details');
                 btn._errorMessage = errText + '. No results were fabricated.';
                 btn._errorState = 'error';
@@ -1792,9 +1809,17 @@ function openAnalysisStateModal(state, message) {
         retry.type = 'button';
         retry.className = 'retry';
         retry.textContent = 'Retry Analysis';
+        retry.disabled = false;
+        retry.setAttribute('aria-label', 'Retry Analysis');
         retry.addEventListener('click', function() {
+            console.debug('[EchoTrace] retry_analysis_clicked');
             var btn = document.getElementById('echotrace-btn');
-            if (!btn || btn._scanning) return;
+            if (!btn || btn._scanning) {
+                console.debug('[EchoTrace] retry_analysis_ignored', { reason: !btn ? 'button_missing' : 'scan_in_progress' });
+                return;
+            }
+            console.debug('[EchoTrace] retry_analysis_start');
+            btn._retrying = true;
             removeEchoTraceModal();
             btn._errorMessage = null;
             btn._errorState = null;
