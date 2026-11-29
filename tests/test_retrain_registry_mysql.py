@@ -34,6 +34,17 @@ def run_worker(code: str) -> dict:
     return json.loads(result.stdout)
 
 
+def run_registry_worker(operation: str, *args, **kwargs) -> dict:
+    payload = json.dumps({'operation': operation, 'args': args, 'kwargs': kwargs})
+    code = (
+        'import json, retrain_registry as r; '
+        f'payload = json.loads({payload!r}); '
+        "result = getattr(r, payload['operation'])(*payload['args'], **payload['kwargs']); "
+        'print(json.dumps(result))'
+    )
+    return run_worker(code)
+
+
 class MySQLRetrainRegistryIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -67,26 +78,14 @@ class MySQLRetrainRegistryIntegrationTests(unittest.TestCase):
 
     def test_state_is_visible_across_separate_workers(self):
         job_id = self.prefix + "-shared"
-        create = run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps(r.create_job({job_id!r}, '/tmp/ci-candidate')))"
-        )
+        create = run_registry_worker('create_job', job_id, '/tmp/ci-candidate')
         self.assertEqual(create["status"], "Queued")
-        read = run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps(r.get_job({job_id!r})))"
-        )
+        read = run_registry_worker('get_job', job_id)
         self.assertEqual(read["job_id"], job_id)
-        run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps({{'ok': r.update_job({job_id!r}, 'Completed', "
-            'validation=\'passed\', metrics_json=\'{"accuracy": 0.91}\', '
-            "diagnostic='bounded diagnostic')}}))"
-        )
-        terminal = run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps(r.get_job({job_id!r})))"
-        )
+        run_registry_worker('update_job', job_id, 'Completed',
+                            validation='passed', metrics_json='{"accuracy": 0.91}',
+                            diagnostic='bounded diagnostic')
+        terminal = run_registry_worker('get_job', job_id)
         self.assertEqual(terminal["status"], "Completed")
         self.assertEqual(terminal["metrics"], {"accuracy": 0.91})
         self.assertEqual(terminal["diagnostic"], "bounded diagnostic")
@@ -94,32 +93,18 @@ class MySQLRetrainRegistryIntegrationTests(unittest.TestCase):
     def test_active_job_rejects_second_job_and_unknown_is_empty(self):
         first = self.prefix + "-active"
         second = self.prefix + "-second"
-        run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps(r.create_job({first!r}, '/tmp/ci-candidate')))"
-        )
-        result = run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps(r.create_job({second!r}, '/tmp/ci-candidate')))"
-        )
+        run_registry_worker('create_job', first, '/tmp/ci-candidate')
+        result = run_registry_worker('create_job', second, '/tmp/ci-candidate')
         self.assertTrue(result["busy"])
-        self.assertIsNone(run_worker("import json, retrain_registry as r; print(json.dumps(r.get_job('unknown-ci-job')))"))
+        run_registry_worker('update_job', first, 'Completed', validation='passed')
+        self.assertIsNone(run_registry_worker('get_job', 'unknown-ci-job'))
 
     def test_interrupted_state_is_persisted_without_resume(self):
         job_id = self.prefix + "-interrupted"
-        run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps(r.create_job({job_id!r}, '/tmp/ci-candidate')))"
-        )
-        run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps({{'ok': r.update_job({job_id!r}, 'Interrupted', "
-            "diagnostic='Job was interrupted; automatic resume is disabled.')}}))"
-        )
-        state = run_worker(
-            "import json, retrain_registry as r; "
-            f"print(json.dumps(r.get_job({job_id!r})))"
-        )
+        run_registry_worker('create_job', job_id, '/tmp/ci-candidate')
+        run_registry_worker('update_job', job_id, 'Interrupted',
+                            diagnostic='Job was interrupted; automatic resume is disabled.')
+        state = run_registry_worker('get_job', job_id)
         self.assertEqual(state["status"], "Interrupted")
         self.assertIn("automatic resume is disabled", state["diagnostic"])
 
