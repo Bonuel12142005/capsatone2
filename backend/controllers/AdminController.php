@@ -428,12 +428,36 @@ class AdminController
         ];
     }
 
-    public function triggerRetrain()
+    private function proxyRetrainService(string $path, string $method = 'POST', array $query = []): array
     {
-        return [
-            "success" => true,
-            "message" => "Retrain model pipeline completed."
-        ];
+        $serviceKey = (string)echotrace_env('ECHOTRACE_SERVICE_KEY', '');
+        if (strlen($serviceKey) < 32) return ['success' => false, 'status' => 503, 'error' => 'The AI retraining service is not configured.'];
+        $url = rtrim((string)echotrace_env('ECHOTRACE_AI_URL', 'http://127.0.0.1:5000'), '/') . $path;
+        if ($query) $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        $connectTimeout = max(1, min(10, (int)echotrace_env('ECHOTRACE_AI_CONNECT_TIMEOUT', 3)));
+        $requestTimeout = max($connectTimeout + 1, min(30, (int)echotrace_env('ECHOTRACE_AI_TIMEOUT', 15)));
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ['Accept: application/json', 'X-EchoTrace-Service-Key: ' . $serviceKey],
+            CURLOPT_CONNECTTIMEOUT => $connectTimeout, CURLOPT_TIMEOUT => $requestTimeout,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS]);
+        $raw = curl_exec($ch); $errno = curl_errno($ch); $httpStatus = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        if ($raw === false || $errno !== 0) return ['success' => false, 'status' => 503, 'error' => 'The AI retraining service is unavailable.'];
+        $decoded = json_decode((string)$raw, true);
+        if (!is_array($decoded)) return ['success' => false, 'status' => 502, 'error' => 'The AI retraining service returned an invalid response.'];
+        $decoded['status'] = $httpStatus > 0 ? $httpStatus : (($decoded['success'] ?? false) ? 200 : 502);
+        return $decoded;
+    }
+
+    public function triggerRetrain(): array
+    {
+        return $this->proxyRetrainService('/admin/ai/retrain');
+    }
+
+    public function getRetrainStatus(string $jobId): array
+    {
+        if (!preg_match('/^[a-f0-9]{32}$/', $jobId)) return ['success' => false, 'status' => 400, 'error' => 'Invalid training job ID.'];
+        return $this->proxyRetrainService('/admin/ai/retrain/status', 'GET', ['job_id' => $jobId]);
     }
 
     /**
