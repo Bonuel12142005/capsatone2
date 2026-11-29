@@ -105,7 +105,9 @@ class MySQLRetrainRegistryIntegrationTests(unittest.TestCase):
         run_registry_worker('create_job', first, '/tmp/ci-candidate')
         result = run_registry_worker('create_job', second, '/tmp/ci-candidate')
         self.assertTrue(result["busy"])
-        run_registry_worker('update_job', first, 'Completed', validation='passed')
+        self.assertTrue(run_registry_worker('update_job', first, 'Running'))
+        self.assertTrue(run_registry_worker('update_job', first, 'Evaluating'))
+        self.assertTrue(run_registry_worker('update_job', first, 'Completed', validation='passed'))
         self.assertIsNone(run_registry_worker('get_job', 'unknown-ci-job'))
 
     def test_interrupted_state_is_persisted_without_resume(self):
