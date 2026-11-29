@@ -546,7 +546,7 @@ class ScanController
         }
 
         // 3. Request Analysis from Python Flask AI service
-        $python_url = "http://127.0.0.1:5000/analyze";
+        $python_url = rtrim(echotrace_ai_url(), '/') . "/analyze";
         $ch = curl_init($python_url);
 
         $payload_json = json_encode($ai_payload);
@@ -973,7 +973,7 @@ class ScanController
 
     private function callPythonAi(string $endpoint, array $payload = [], string $method = 'POST'): array
     {
-        $python_url = "http://127.0.0.1:5000" . $endpoint;
+        $python_url = rtrim(echotrace_ai_url(), '/') . $endpoint;
         $ch = curl_init($python_url);
         $serviceKey = echotrace_env('ECHOTRACE_SERVICE_KEY', '');
         if (strlen($serviceKey) < 32) {
