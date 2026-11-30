@@ -4,6 +4,8 @@
 !frontend/**
 !backend/
 !backend/**
+!chrome_extension/
+!chrome_extension/**
 !router.php
 !python_ai/
 !python_ai/models/
