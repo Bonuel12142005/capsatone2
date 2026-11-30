@@ -277,6 +277,13 @@ class AuthController
             $user = $this->userModel->findById($newUserId);
         }
 
+        // Google identity is already verified by Google's signed credential. For
+        // an account whose email_verified_at is persisted, do not issue a login
+        // OTP again. Unverified accounts continue through the OTP path below.
+        if (!empty($user['email_verified_at'])) {
+            return $this->issueAuthenticatedSession($user, !empty($data['remember_me']) || !empty($data['rememberMe']));
+        }
+
         // REQUIRE EMAIL OTP VERIFICATION:
         // Successful Google identity verification alone MUST NOT grant immediate session/JWT.
         // Send a 6-digit OTP code to the Google user's verified email.
@@ -408,6 +415,10 @@ class AuthController
             } catch (Exception $e) {}
 
             $user = $this->userModel->findById($newUserId);
+        }
+
+        if (!empty($user['email_verified_at'])) {
+            return $this->issueAuthenticatedSession($user, !empty($data['remember_me']) || !empty($data['rememberMe']));
         }
 
         // Issue login OTP
@@ -785,6 +796,41 @@ class AuthController
         return [
             "success" => true,
             "message" => "A new 6-digit verification code has been sent to your email."
+        ];
+    }
+
+    private function issueAuthenticatedSession(array $user, bool $rememberMe = true): array
+    {
+        try {
+            $token = JWT::generate([
+                "id" => $user['id'],
+                "username" => $user['username'],
+                "role" => $user['role']
+            ]);
+        } catch (RuntimeException $e) {
+            error_log('EchoTrace authentication configuration error: ' . $e->getMessage());
+            return ["success" => false, "error" => "Authentication service is not configured.", "status" => 503];
+        }
+
+        $isSecure = (echotrace_env('ECHOTRACE_COOKIE_SECURE', '0') === '1');
+        setcookie('echotrace_token', $token, [
+            'expires' => $rememberMe ? time() + (3600 * 24 * 7) : 0,
+            'path' => '/',
+            'secure' => $isSecure,
+            'httponly' => true,
+            'samesite' => 'Lax'
+        ]);
+        $this->logLogin((int)$user['id'], 'success');
+
+        return [
+            "success" => true,
+            "token" => $token,
+            "user" => [
+                "id" => $user['id'],
+                "username" => $user['username'],
+                "email" => $user['email'],
+                "role" => $user['role']
+            ]
         ];
     }
 
