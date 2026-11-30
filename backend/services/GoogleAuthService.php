@@ -332,12 +332,16 @@ final class GoogleAuthService
      * @param string $authCode
      * @param string $redirectUri
      * @param string|null $codeVerifier
+     * @param string|null $clientId OAuth client used by the caller. Public
+     *        Chrome extension PKCE clients do not send a client secret.
      * @return array{claims: array, id_token: string}|false
      */
-    public static function exchangeCodeForIdToken(string $authCode, string $redirectUri, ?string $codeVerifier = null): array|false
+    public static function exchangeCodeForIdToken(string $authCode, string $redirectUri, ?string $codeVerifier = null, ?string $clientId = null): array|false
     {
-        $clientId = self::getClientId();
-        $clientSecret = trim((string)echotrace_env('GOOGLE_CLIENT_SECRET', ''));
+        $clientId = trim((string)($clientId ?? self::getClientId()));
+        $clientSecret = $clientId === self::getClientId()
+            ? trim((string)echotrace_env('GOOGLE_CLIENT_SECRET', ''))
+            : '';
 
         if ($clientId === '') {
             error_log('EchoTrace Google Auth: GOOGLE_CLIENT_ID is not configured.');

@@ -319,9 +319,22 @@ class AuthController
             return ["success" => false, "error" => "OAuth redirect URI is required.", "status" => 400];
         }
 
+        $redirectParts = parse_url($redirectUri);
+        if (!is_array($redirectParts)
+            || ($redirectParts['scheme'] ?? '') !== 'https'
+            || !preg_match('/^[a-z0-9]{32}\.chromiumapp\.org$/i', (string)($redirectParts['host'] ?? ''))
+            || (($redirectParts['path'] ?? '/') !== '/')) {
+            return ["success" => false, "error" => "Invalid Google extension redirect URI.", "status" => 400];
+        }
+
         require_once __DIR__ . '/../services/GoogleAuthService.php';
 
-        $exchangeResult = GoogleAuthService::exchangeCodeForIdToken($code, $redirectUri, $codeVerifier);
+        $extensionClientId = trim((string)echotrace_env('GOOGLE_EXTENSION_CLIENT_ID', ''));
+        if ($extensionClientId === '') {
+            return ["success" => false, "error" => "Google extension authentication is not configured.", "status" => 503];
+        }
+
+        $exchangeResult = GoogleAuthService::exchangeCodeForIdToken($code, $redirectUri, $codeVerifier, $extensionClientId);
         if ($exchangeResult === false) {
             $this->logLogin(null, 'failed');
             return ["success" => false, "error" => "Failed to exchange authorization code with Google.", "status" => 401];
