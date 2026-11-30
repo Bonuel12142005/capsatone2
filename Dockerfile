@@ -10,6 +10,7 @@ WORKDIR /var/www/html
 
 COPY frontend/ ./frontend/
 COPY backend/ ./backend/
+COPY chrome_extension/ ./chrome_extension/
 # Package only the verified artifacts required by the PHP model-evaluation
 # endpoint. These files must remain from the same evaluated model run.
 COPY python_ai/models/fake_review_model.pkl ./python_ai/models/fake_review_model.pkl
