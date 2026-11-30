@@ -71,7 +71,7 @@ function launchGoogleAuthFlow(request, sender, sendResponse) {
             || authUrl.searchParams.get('response_type') !== 'code'
             || authUrl.searchParams.get('code_challenge_method') !== 'S256'
             || !/^[A-Za-z0-9_-]{43}$/.test(challenge)
-            || !/^[A-Za-z0-9_-]{16,128}$/.test(state)
+            || !/^[A-Za-z0-9._~-]{16,128}$/.test(state)
             || !/^[A-Za-z0-9.-]+\.apps\.googleusercontent\.com$/.test(clientId)
             || authUrl.searchParams.get('redirect_uri') !== chrome.identity.getRedirectURL()
         ) {
