@@ -85,7 +85,10 @@ class AuthController
             $otpSvc = new OtpService($this->db);
             $otp = $otpSvc->createChallenge((int)$user_id);
 
-            $this->sendVerificationEmail($email, $username, $otp);
+            $emailSent = $this->sendVerificationEmail($email, $username, $otp);
+            if (!$emailSent) {
+                return ["success" => false, "requires_verification" => true, "email" => $email, "error" => "Your account was created, but the verification email could not be sent. Please try again.", "status" => 503];
+            }
 
             return [
                 "success" => true,
@@ -775,7 +778,9 @@ class AuthController
         }
 
         $otp = $otpSvc->createChallenge((int)$user['id'], $purpose);
-        $this->sendVerificationEmail($email, (string)$user['username'], $otp);
+        if (!$this->sendVerificationEmail($email, (string)$user['username'], $otp)) {
+            return ["success" => false, "requires_verification" => true, "email" => $email, "error" => "The verification email could not be sent. Please try again.", "status" => 503];
+        }
 
         return [
             "success" => true,

@@ -403,10 +403,13 @@ const submitRegister = async (e) => {
     successEl.classList.add('hidden');
 
     const res = await EchoTraceAuth.register(username, email, password);
-    if (res.success) {
+    if (res.success || res.requires_verification) {
         document.getElementById('register-form').reset();
+        sessionStorage.setItem('echotrace_pending_verification_email', res.email || email.trim());
         if (res.requires_verification) {
-            sessionStorage.setItem('echotrace_pending_verification_email', res.email || email.trim());
+            if (!res.success && res.error) {
+                sessionStorage.setItem('echotrace_pending_verification_error', res.error);
+            }
             navigateTo('verify-email');
         } else {
             successEl.textContent = res.message || "Registration completed. You can login now!";
@@ -642,11 +645,16 @@ const initVerifyEmailView = () => {
     const input = document.getElementById('verify-otp-input');
     const errorEl = document.getElementById('verify-email-error');
     const successEl = document.getElementById('verify-email-success');
+    const pendingError = sessionStorage.getItem('echotrace_pending_verification_error') || '';
 
     if (targetDisplay) {
         targetDisplay.textContent = masked ? `Sent to: ${masked}` : '';
     }
-    if (errorEl) errorEl.classList.add('hidden');
+    if (errorEl) {
+        errorEl.textContent = pendingError;
+        errorEl.classList.toggle('hidden', !pendingError);
+    }
+    sessionStorage.removeItem('echotrace_pending_verification_error');
     if (successEl) successEl.classList.add('hidden');
     if (input) {
         input.value = '';
