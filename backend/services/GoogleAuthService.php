@@ -3,6 +3,12 @@
 
 final class GoogleAuthService
 {
+    private static $tokenExchangeTransport = null;
+
+    public static function setTokenExchangeTransportForTests(?callable $transport): void
+    {
+        self::$tokenExchangeTransport = $transport;
+    }
     private const CERTS_CACHE_FILE = __DIR__ . '/../../cache/google_certs.json';
     private const CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
     private const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
@@ -370,24 +376,32 @@ final class GoogleAuthService
             $params['code_verifier'] = $codeVerifier;
         }
 
-        $ch = curl_init('https://oauth2.googleapis.com/token');
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => http_build_query($params),
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 10,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/x-www-form-urlencoded',
-                'Accept: application/json'
-            ]
-        ]);
-
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($ch);
-        curl_close($ch);
+        $tokenUrl = 'https://oauth2.googleapis.com/token';
+        $formBody = http_build_query($params);
+        if (is_callable(self::$tokenExchangeTransport)) {
+            $transportResult = (self::$tokenExchangeTransport)($tokenUrl, 'POST', $formBody);
+            $response = $transportResult['response'] ?? false;
+            $httpCode = (int)($transportResult['http_code'] ?? 0);
+            $curlError = (string)($transportResult['error'] ?? '');
+        } else {
+            $ch = curl_init($tokenUrl);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $formBody,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 10,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_HTTPHEADER => [
+                    'Content-Type: application/x-www-form-urlencoded',
+                    'Accept: application/json'
+                ]
+            ]);
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = curl_error($ch);
+            curl_close($ch);
+        }
 
         if ($curlError) {
             error_log('EchoTrace Google Auth: cURL error during code exchange: ' . $curlError);
