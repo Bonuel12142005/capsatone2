@@ -165,7 +165,7 @@ function extractShopeeReviews() {
 
     var section = findShopeeRatingsSection();
     if (!section) {
-        console.warn('[EchoTrace][Shopee] Diagnostic:', diagnostics);
+        console.warn('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic(diagnostics));
         return reviews;
     }
     diagnostics.review_section = 'found';
@@ -174,9 +174,16 @@ function extractShopeeReviews() {
     console.log('[EchoTrace][Shopee] Found', cards.length, 'review cards in', Date.now() - startTime, 'ms');
 
     if (cards.length === 0) {
-        // Log first container for diagnostic
-        console.warn('[EchoTrace][Shopee] No review cards extracted. First container outerHTML:',
-            section.outerHTML ? section.outerHTML.slice(0, 500) : '(unavailable)');
+        // Keep diagnostics structural; never log review text or page markup.
+        console.warn('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic({
+            site: 'shopee',
+            page_state: diagnostics.page_state,
+            review_section: 'found',
+            section_tag: section.tagName || null,
+            section_child_count: section.children ? section.children.length : 0,
+            candidate_containers: 0,
+            valid_reviews: 0
+        }));
         return reviews;
     }
 
@@ -238,7 +245,7 @@ function extractShopeeReviews() {
     diagnostics.candidate_containers = cards.length;
     diagnostics.candidates_with_text = cards.length - (reasons.no_text || 0);
     diagnostics.valid_reviews = reviews.length;
-    console.log('[EchoTrace][Shopee] Diagnostic:', diagnostics);
+    console.log('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic(diagnostics));
 
     return reviews;
 }
@@ -284,7 +291,7 @@ function extractTextFromCard(card) {
 function installShopeeDiagnostic() {
     window.__echoTraceDiag = function() {
         console.group('[EchoTrace][Shopee] DOM Diagnostic');
-        console.log('URL:', window.location.href);
+        console.log('Page origin:', window.location.origin);
 
         // Find ratings section candidates
         var candidates = Array.from(document.querySelectorAll('*')).filter(function(el) {
@@ -294,7 +301,7 @@ function installShopeeDiagnostic() {
         console.log('Ratings section candidates:', candidates.length);
         candidates.forEach(function(el, i) {
             console.log('  Candidate', i, '| tag:', el.tagName, '| class:', el.className.slice(0, 80),
-                '| children:', el.children.length, '| text preview:', el.innerText.slice(0, 60));
+                '| children:', el.children.length, '| text length:', (el.innerText || '').length);
         });
 
         // Find the main ratings section
@@ -309,8 +316,7 @@ function installShopeeDiagnostic() {
             var textLen = (child.innerText || '').trim().length;
             console.log('  Child', i, '| tag:', child.tagName,
                 '| class:', (child.className || '').slice(0, 60),
-                '| svgs:', starCount, '| textLen:', textLen,
-                '| text:', (child.innerText || '').slice(0, 60));
+                '| svgs:', starCount, '| textLen:', textLen);
         });
 
         // Run the structural extractor and show what it found
@@ -319,7 +325,7 @@ function installShopeeDiagnostic() {
         cards.forEach(function(card, i) {
             var txt = extractTextFromCard(card);
             console.log('  Card', i, '| class:', (card.className || '').slice(0, 60),
-                '| text:', txt.slice(0, 80) || '(no text)');
+                '| text length:', txt.length);
         });
 
         console.groupEnd();

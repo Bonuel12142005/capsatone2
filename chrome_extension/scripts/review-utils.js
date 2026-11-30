@@ -38,6 +38,14 @@
         });
     }
 
+    function serializeDiagnostic(diagnostic) {
+        try {
+            return JSON.stringify(diagnostic);
+        } catch (_) {
+            return '{"error":"diagnostic_serialization_failed"}';
+        }
+    }
+
     function analysisResultsView(response) {
         var rawResults = response && Array.isArray(response.results) ? response.results : [];
         var metrics = response && response.metrics && typeof response.metrics === 'object' ? response.metrics : {};
@@ -79,5 +87,5 @@
 
     return { normalizeText: normalizeText, deduplicateReviews: deduplicateReviews,
         classificationLabel: classificationLabel, flaggedResults: flaggedResults,
-        analysisResultsView: analysisResultsView };
+        analysisResultsView: analysisResultsView, serializeDiagnostic: serializeDiagnostic };
 }));
