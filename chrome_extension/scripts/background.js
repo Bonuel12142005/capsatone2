@@ -5,13 +5,19 @@ importScripts('config.js');
 
 const DEFAULT_PHP_API = EchoTraceConfig.API_URL;
 const ECHOTRACE_APP_URL = EchoTraceConfig.FRONTEND_URL;
+const ECHOTRACE_OAUTH_ORIGIN = EchoTraceConfig.OAUTH_ORIGIN;
 const PENDING_REPORT_KEY = "pending_dashboard_report";
+const GOOGLE_PENDING_KEY = 'pending_google_web_auth';
 let pendingManualScan = null;
 let googleAuthFlowInProgress = false;
+let googleHandoffRedeeming = false;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action === 'GOOGLE_AUTH_LAUNCH') {
-        launchGoogleAuthFlow(request, sender, sendResponse);
+    if (request.action === 'GOOGLE_WEB_AUTH_START') {
+        startGoogleWebAuth(request, sender).then(sendResponse).catch(() => {
+            googleAuthFlowInProgress = false;
+            sendResponse({ success: false, error: 'Google sign-in could not be started. Please try again.' });
+        });
         return true;
     }
     if (request.action === 'REQUEST_ACTIVE_TAB_REVIEWS') {
@@ -46,77 +52,180 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 });
 
-function launchGoogleAuthFlow(request, sender, sendResponse) {
-    // The popup document can close while Chrome's identity window is open.
-    // Keep the authoritative single-flight lock in the service worker so a
-    // newly opened popup cannot start a second browser-level flow.
+async function startGoogleWebAuth(request, sender) {
     if (!sender || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup/popup.html')) {
-        sendResponse({ success: false, error_code: 'AUTH_FLOW_FORBIDDEN', error: 'Google sign-in must be started from the EchoTrace extension popup.' });
-        return;
+        return { success: false, error_code: 'AUTH_FLOW_FORBIDDEN', error: 'Google sign-in must be started from the EchoTrace extension popup.' };
     }
-    if (googleAuthFlowInProgress) {
-        sendResponse({ success: false, error_code: 'AUTH_FLOW_IN_PROGRESS', error: 'A Google sign-in flow is already in progress. Finish or cancel it before retrying.' });
-        return;
-    }
-
-    let authUrl;
-    try {
-        authUrl = new URL(String(request.auth_url || ''));
-        const challenge = authUrl.searchParams.get('code_challenge') || '';
-        const state = authUrl.searchParams.get('state') || '';
-        const clientId = authUrl.searchParams.get('client_id') || '';
-        if (
-            authUrl.origin !== 'https://accounts.google.com'
-            || authUrl.pathname !== '/o/oauth2/v2/auth'
-            || authUrl.searchParams.get('response_type') !== 'code'
-            || authUrl.searchParams.get('code_challenge_method') !== 'S256'
-            || !/^[A-Za-z0-9_-]{43}$/.test(challenge)
-            || !/^[A-Za-z0-9._~-]{16,128}$/.test(state)
-            || !/^[A-Za-z0-9.-]+\.apps\.googleusercontent\.com$/.test(clientId)
-            || authUrl.searchParams.get('redirect_uri') !== chrome.identity.getRedirectURL()
-        ) {
-            throw new Error('invalid_auth_request');
-        }
-    } catch (_) {
-        sendResponse({ success: false, error_code: 'AUTH_REQUEST_INVALID', error: 'Google sign-in could not be started safely. Please try again.' });
-        return;
-    }
-
+    if (googleAuthFlowInProgress) return { success: false, error_code: 'AUTH_FLOW_IN_PROGRESS', error: 'A Google sign-in flow is already in progress.' };
     googleAuthFlowInProgress = true;
-    let completed = false;
-    const complete = (result) => {
-        if (completed) return;
-        completed = true;
-        googleAuthFlowInProgress = false;
-        try { sendResponse(result); } catch (_) { /* popup may have closed */ }
-    };
-
     try {
-        chrome.identity.launchWebAuthFlow({ url: authUrl.toString(), interactive: true }, (redirectUrl) => {
-            const apiError = chrome.runtime.lastError;
-            if (apiError || !redirectUrl) {
-                complete({ success: false, error_code: 'AUTH_FLOW_CANCELLED', error: 'Google sign-in was cancelled or could not be completed. You can try again.' });
-                return;
-            }
-            complete({ success: true, redirect_url: redirectUrl });
-        });
+        const saved = await chrome.storage.session.get(GOOGLE_PENDING_KEY);
+        const existing = saved[GOOGLE_PENDING_KEY];
+        if (isLiveGoogleFlow(existing)) return { success: false, error_code: 'AUTH_FLOW_IN_PROGRESS', error: 'A Google sign-in flow is already in progress.' };
+        if (existing) {
+            // An expired flow is no longer redeemable; close its tab before allowing a retry.
+            if (Number.isInteger(existing.tabId)) await chrome.tabs.remove(existing.tabId).catch(() => {});
+            await chrome.storage.session.remove(GOOGLE_PENDING_KEY);
+        }
+
+        const flowId = randomWebToken();
+        const proof = randomWebToken();
+        const proofHash = await sha256WebToken(proof);
+        const pending = { flowId, proof, proofHash, createdAt: Date.now(), expiresAt: Date.now() + 5 * 60 * 1000, tabId: null, redeeming: false };
+        await chrome.storage.session.set({ [GOOGLE_PENDING_KEY]: pending });
+
+        const tab = await chrome.tabs.create({ url: 'about:blank', active: true });
+        if (!Number.isInteger(tab?.id)) throw new Error('tab_unavailable');
+        pending.tabId = tab.id;
+        await chrome.storage.session.set({ [GOOGLE_PENDING_KEY]: pending });
+        const initialUrl = new URL(`${ECHOTRACE_OAUTH_ORIGIN}/google-extension-auth.html`);
+        initialUrl.hash = new URLSearchParams({
+            status: 'start', flow_id: flowId, extension_id: chrome.runtime.id, proof_hash: proofHash
+        }).toString();
+        await chrome.tabs.update(tab.id, { url: initialUrl.href, active: true });
+        return { success: true, started: true };
     } catch (_) {
-        complete({ success: false, error_code: 'AUTH_FLOW_START_FAILED', error: 'Google sign-in could not be started. You can try again.' });
+        await chrome.storage.session.remove(GOOGLE_PENDING_KEY).catch(() => {});
+        googleAuthFlowInProgress = false;
+        return { success: false, error_code: 'AUTH_FLOW_START_FAILED', error: 'Google sign-in could not be started. Please try again.' };
     }
 }
 
 chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
+    if (request?.action === 'GOOGLE_OAUTH_TERMINAL') {
+        finishGoogleWebFlow(request, sender).then(sendResponse).catch(() => sendResponse({ success: false }));
+        return true;
+    }
+    if (request?.action === 'GOOGLE_OAUTH_HANDOFF') {
+        redeemGoogleWebHandoff(request, sender).then(sendResponse).catch(() => {
+            sendResponse({ success: false, error: 'Google sign-in could not be completed.' });
+        });
+        return true;
+    }
     if (request?.action !== 'MANUAL_URL_SCAN' || !sender.url || !isEchoTraceDashboard(sender.url)) return;
     startManualUrlScan(request.url, sender.tab?.id).then(sendResponse).catch(error => sendResponse({ success: false, error: error.message }));
     return true;
 });
 
+async function finishGoogleWebFlow(request, sender) {
+    if (googleHandoffRedeeming) return { success: false };
+    if (!isGoogleBridgeSender(sender)) return { success: false };
+    const stored = await chrome.storage.session.get(GOOGLE_PENDING_KEY);
+    const pending = stored[GOOGLE_PENDING_KEY];
+    if (!isLiveGoogleFlow(pending) || pending.redeeming || sender.tab.id !== pending.tabId || request.flow_id !== pending.flowId) {
+        return { success: false };
+    }
+    await chrome.storage.session.remove(GOOGLE_PENDING_KEY);
+    googleAuthFlowInProgress = false;
+    return { success: true };
+}
+
+async function redeemGoogleWebHandoff(request, sender) {
+    if (googleHandoffRedeeming) return { success: false, error: 'Sign-in handoff is already being processed.' };
+    googleHandoffRedeeming = true;
+    try {
+        return await processGoogleWebHandoff(request, sender);
+    } finally {
+        googleHandoffRedeeming = false;
+    }
+}
+
+async function processGoogleWebHandoff(request, sender) {
+    if (!isGoogleBridgeSender(sender)) return { success: false, error: 'Untrusted sign-in response.' };
+    const stored = await chrome.storage.session.get(GOOGLE_PENDING_KEY);
+    const pending = stored[GOOGLE_PENDING_KEY];
+    if (!isLiveGoogleFlow(pending) || !Number.isInteger(sender.tab?.id)
+        || sender.tab.id !== pending.tabId || request.flow_id !== pending.flowId
+        || !/^[A-Za-z0-9_-]{43}$/.test(String(request.handoff_code || ''))) {
+        return { success: false, error: 'Sign-in handoff is invalid or expired.' };
+    }
+    if (pending.redeeming) return { success: false, error: 'Sign-in handoff is already being processed.' };
+
+    pending.redeeming = true;
+    await chrome.storage.session.set({ [GOOGLE_PENDING_KEY]: pending });
+    let redemptionTimeout = null;
+    try {
+        const controller = new AbortController();
+        redemptionTimeout = setTimeout(() => controller.abort(), 20000);
+        const response = await fetch(`${DEFAULT_PHP_API}?route=auth/google-extension-redeem`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ flow_id: pending.flowId, handoff_code: request.handoff_code, proof: pending.proof }),
+            signal: controller.signal
+        });
+        clearTimeout(redemptionTimeout);
+        const result = await response.json().catch(() => null);
+        if (response.ok && result?.success && result.requires_verification) {
+            await chrome.storage.session.set({ pending_google_otp: {
+                email: result.email || '', email_masked: result.email_masked || '', created_at: Date.now()
+            } });
+            chrome.runtime.sendMessage({ action: 'GOOGLE_AUTH_OTP_REQUIRED' }).catch(() => {});
+            return { success: true, requires_verification: true };
+        }
+        if (!response.ok || !result?.success || !result.token || !result.user) {
+            return { success: false, error: result?.error || 'Google sign-in could not be completed.' };
+        }
+        await chrome.storage.local.set({
+            auth_token: result.token,
+            username: result.user.username,
+            email: result.user.email || '',
+            user_id: result.user.id,
+            auth_provider: 'google'
+        });
+        await chrome.storage.session.remove('pending_google_otp');
+        chrome.runtime.sendMessage({ action: 'GOOGLE_AUTH_SESSION_READY' }).catch(() => {});
+        return { success: true, requires_verification: false };
+    } finally {
+        if (redemptionTimeout) clearTimeout(redemptionTimeout);
+        await chrome.storage.session.remove(GOOGLE_PENDING_KEY).catch(() => {});
+        googleAuthFlowInProgress = false;
+    }
+}
+
+function isGoogleBridgeSender(sender) {
+    try {
+        const page = new URL(sender?.url || '');
+        return page.origin === ECHOTRACE_OAUTH_ORIGIN
+            && page.pathname === '/google-extension-auth.html'
+            && page.search === ''
+            && Number.isInteger(sender?.tab?.id);
+    } catch (_) { return false; }
+}
+
+function isLiveGoogleFlow(pending) {
+    return !!pending && typeof pending.flowId === 'string' && typeof pending.proof === 'string'
+        && pending.expiresAt > Date.now();
+}
+
+function randomWebToken() {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function sha256WebToken(value) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    let binary = '';
+    for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+    chrome.storage.session.get(GOOGLE_PENDING_KEY).then((stored) => {
+        const pending = stored[GOOGLE_PENDING_KEY];
+        if (pending?.tabId === tabId && !pending.redeeming) {
+            chrome.storage.session.remove(GOOGLE_PENDING_KEY);
+            googleAuthFlowInProgress = false;
+        }
+    }).catch(() => {});
+});
+
 function isEchoTraceDashboard(url) {
     try {
         const page = new URL(url);
-        const isAllowedOrigin = [
-            'https://echotrace.site'
-        ].includes(page.origin);
+        const isAllowedOrigin = page.origin === ECHOTRACE_OAUTH_ORIGIN;
         const isAppPath = page.pathname === '/'
             || page.pathname.startsWith('/capsatone2/frontend/')
             || page.pathname === '/capsatone2/frontend/index.html';
@@ -424,7 +533,7 @@ async function notifyDashboardTabsOfSavedScan(scanId) {
     if (!scanId) return;
     const tabs = await chrome.tabs.query({
         url: [
-            "https://echotrace.site/*"
+            `${ECHOTRACE_OAUTH_ORIGIN}/*`
         ]
     });
     const dashboardTabs = tabs.filter(tab => isEchoTraceDashboard(tab.url || ''));

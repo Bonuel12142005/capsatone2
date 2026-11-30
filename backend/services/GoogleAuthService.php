@@ -4,10 +4,16 @@
 final class GoogleAuthService
 {
     private static $tokenExchangeTransport = null;
+    private static $idTokenVerifierForTests = null;
 
     public static function setTokenExchangeTransportForTests(?callable $transport): void
     {
         self::$tokenExchangeTransport = $transport;
+    }
+
+    public static function setIdTokenVerifierForTests(?callable $verifier): void
+    {
+        self::$idTokenVerifierForTests = $verifier;
     }
     private const CERTS_CACHE_FILE = __DIR__ . '/../../cache/google_certs.json';
     private const CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -71,14 +77,14 @@ final class GoogleAuthService
      * @param string $idToken
      * @return array{sub: string, email: string, name?: string, picture?: string}|false
      */
-    public static function verifyIdToken(string $idToken): array|false
+    public static function verifyIdToken(string $idToken, ?array $audienceOverride = null): array|false
     {
         $idToken = trim($idToken);
         if ($idToken === '' || strlen($idToken) > 16384) {
             return false;
         }
 
-        $allowedAudiences = self::getAllowedClientIds();
+        $allowedAudiences = $audienceOverride ?? self::getAllowedClientIds();
         if (empty($allowedAudiences)) {
             error_log('EchoTrace Google Auth Error: GOOGLE_CLIENT_ID is not configured in environment.');
             return false;
@@ -429,6 +435,92 @@ final class GoogleAuthService
             'claims' => $claims,
             'id_token' => $tokenData['id_token']
         ];
+    }
+
+    /**
+     * Extension web-bridge exchange. The Web client and secret stay server-side;
+     * the returned Google token is never serialized to the extension.
+     */
+    public static function exchangeWebAuthorizationCode(
+        string $authCode,
+        string $redirectUri,
+        string $codeVerifier,
+        string $expectedNonce
+    ): array|false {
+        $clientId = self::getClientId();
+        $clientSecret = trim((string)echotrace_env('GOOGLE_CLIENT_SECRET', ''));
+        if ($clientId === '' || $clientSecret === '' || $authCode === ''
+            || !self::isValidPkceVerifier($codeVerifier) || $expectedNonce === '') {
+            return false;
+        }
+
+        $params = [
+            'code' => $authCode,
+            'client_id' => $clientId,
+            'client_secret' => $clientSecret,
+            'redirect_uri' => $redirectUri,
+            'grant_type' => 'authorization_code',
+            'code_verifier' => $codeVerifier,
+        ];
+        $result = self::postTokenExchange($params);
+        if ($result === false) return false;
+
+        $tokenData = json_decode((string)$result['response'], true);
+        if (!is_array($tokenData) || !is_string($tokenData['id_token'] ?? null) || $tokenData['id_token'] === '') {
+            error_log('EchoTrace Google extension OAuth: token endpoint response lacked an ID token.');
+            return false;
+        }
+
+        $claims = is_callable(self::$idTokenVerifierForTests)
+            ? (self::$idTokenVerifierForTests)($tokenData['id_token'], $clientId)
+            : self::verifyIdToken($tokenData['id_token'], [$clientId]);
+        if (!is_array($claims)
+            || ($claims['aud'] ?? null) !== $clientId
+            || !is_string($claims['nonce'] ?? null)
+            || !hash_equals($expectedNonce, $claims['nonce'])) {
+            error_log('EchoTrace Google extension OAuth: ID token audience or nonce rejected.');
+            return false;
+        }
+
+        return ['claims' => $claims];
+    }
+
+    /** @return array{response:string,http_code:int}|false */
+    private static function postTokenExchange(array $params): array|false
+    {
+        $tokenUrl = 'https://oauth2.googleapis.com/token';
+        $formBody = http_build_query($params);
+        if (is_callable(self::$tokenExchangeTransport)) {
+            $transportResult = (self::$tokenExchangeTransport)($tokenUrl, 'POST', $formBody);
+            $response = $transportResult['response'] ?? false;
+            $httpCode = (int)($transportResult['http_code'] ?? 0);
+            $curlError = (string)($transportResult['error'] ?? '');
+        } else {
+            $ch = curl_init($tokenUrl);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $formBody,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 10,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
+            ]);
+            $response = curl_exec($ch);
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = (string)curl_error($ch);
+            curl_close($ch);
+        }
+
+        if ($curlError !== '') {
+            error_log('EchoTrace Google extension OAuth: token exchange transport failed.');
+            return false;
+        }
+        if ($httpCode !== 200 || !is_string($response) || $response === '') {
+            error_log('EchoTrace Google extension OAuth: token exchange rejected (HTTP ' . $httpCode . ').');
+            return false;
+        }
+        return ['response' => $response, 'http_code' => $httpCode];
     }
 }
 

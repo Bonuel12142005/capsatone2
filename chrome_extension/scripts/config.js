@@ -4,12 +4,13 @@
 
 const EchoTraceConfig = (() => {
     // Production release endpoints. No AI service credentials belong in the extension.
-    const TRUSTED_API_URL = "https://echotrace.site/backend/api/index.php";
-    const TRUSTED_FRONTEND_URL = "https://echotrace.site/";
+    const TRUSTED_ORIGIN = "https://echotrace.site";
+    const TRUSTED_API_URL = `${TRUSTED_ORIGIN}/backend/api/index.php`;
+    const TRUSTED_FRONTEND_URL = `${TRUSTED_ORIGIN}/`;
 
     // Allowlist of trusted origins
     const TRUSTED_ORIGINS = [
-        "https://echotrace.site"
+        TRUSTED_ORIGIN
     ];
 
     /**
@@ -36,6 +37,7 @@ const EchoTraceConfig = (() => {
     return {
         API_URL: TRUSTED_API_URL,
         FRONTEND_URL: TRUSTED_FRONTEND_URL,
+        OAUTH_ORIGIN: TRUSTED_ORIGIN,
         getApiUrl,
         getFrontendUrl,
         isTrustedUrl

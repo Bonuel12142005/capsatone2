@@ -4,9 +4,7 @@
     const PENDING_REPORT_KEY = "pending_dashboard_report";
     const MAX_PENDING_AGE_MS = 5 * 60 * 1000;
     const isValidScanId = (value) => /^\d+$/.test(String(value || "")) && Number(value) > 0;
-    const isAllowedDashboardOrigin = (origin) => [
-        'https://echotrace.site'
-    ].includes(origin);
+    const isAllowedDashboardOrigin = (origin) => [EchoTraceConfig.OAUTH_ORIGIN].includes(origin);
 
     const deliver = (scanId) => {
         if (!isValidScanId(scanId)) return false;

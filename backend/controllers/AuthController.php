@@ -446,6 +446,83 @@ class AuthController
         ];
     }
 
+    /** Resolve an already signature/audience/nonce-verified Google identity for the web handoff. */
+    public function resolveGoogleExtensionIdentity(array $claims): array
+    {
+        $googleSub = trim((string)($claims['sub'] ?? ''));
+        $googleEmail = strtolower(trim((string)($claims['email'] ?? '')));
+        if ($googleSub === '' || !filter_var($googleEmail, FILTER_VALIDATE_EMAIL)) {
+            return ['success' => false, 'status' => 400];
+        }
+
+        $user = $this->userModel->findByGoogleId($googleSub);
+        if ($user) {
+            if (($user['status'] ?? '') === 'blocked') {
+                $this->logLogin((int)$user['id'], 'failed');
+                return ['success' => false, 'status' => 403];
+            }
+            return ['success' => true, 'user_id' => (int)$user['id']];
+        }
+
+        // Never link a password account by email alone.
+        if ($this->userModel->findByEmail($googleEmail)) {
+            return ['success' => false, 'status' => 409];
+        }
+
+        $baseUsername = preg_replace('/[^a-zA-Z0-9_]/', '', explode('@', $googleEmail)[0]);
+        $baseUsername = substr($baseUsername ?: 'google_user', 0, 30);
+        $candidate = $baseUsername;
+        for ($counter = 1; $this->userModel->findByUsername($candidate); $counter++) {
+            $candidate = substr($baseUsername, 0, 30 - strlen((string)$counter) - 1) . '_' . $counter;
+        }
+
+        $userId = $this->userModel->create($candidate, $googleEmail, null, 'user', $googleSub, true);
+        if (!$userId) return ['success' => false, 'status' => 500];
+        try {
+            $stmt = $this->db->prepare('INSERT INTO notifications (user_id, message) VALUES (:user_id, :message)');
+            $stmt->execute([':user_id' => (int)$userId, ':message' => "Welcome to EchoTrace, {$candidate}! Your account was securely created via Google."]);
+        } catch (Throwable $e) {
+            // Notification failure must not invalidate the verified identity.
+        }
+        return ['success' => true, 'user_id' => (int)$userId];
+    }
+
+    /** Complete the extension handoff using the same account and OTP/session rules as Google login. */
+    public function completeGoogleExtensionLogin(int $userId): array
+    {
+        $stmt = $this->db->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $stmt->execute([':id' => $userId]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        if (!$user || ($user['status'] ?? '') === 'blocked') {
+            $this->logLogin($userId > 0 ? $userId : null, 'failed');
+            return ['success' => false, 'error' => 'Google sign-in could not be completed.', 'status' => 403];
+        }
+        if (!empty($user['email_verified_at'])) {
+            return $this->issueAuthenticatedSession($user, false);
+        }
+
+        require_once __DIR__ . '/../services/OtpService.php';
+        require_once __DIR__ . '/../services/MailService.php';
+        $otp = (new OtpService($this->db))->createChallenge($userId, 'login');
+        if (!$this->sendVerificationEmail((string)$user['email'], (string)$user['username'], $otp)) {
+            return ['success' => false, 'requires_verification' => true, 'error' => 'The verification email could not be sent. Please try again.', 'status' => 503];
+        }
+
+        $parts = explode('@', (string)$user['email']);
+        $local = $parts[0] ?? '';
+        $masked = (strlen($local) > 2
+            ? substr($local, 0, 1) . str_repeat('*', max(1, strlen($local) - 2)) . substr($local, -1)
+            : $local . '***') . '@' . ($parts[1] ?? 'example.com');
+        return [
+            'success' => true,
+            'requires_verification' => true,
+            'purpose' => 'login',
+            'email' => $user['email'],
+            'email_masked' => $masked,
+            'message' => 'A verification code was sent to complete sign-in.',
+        ];
+    }
+
     public function getProfile(int $user_id)
     {
         $user = $this->userModel->findById($user_id);

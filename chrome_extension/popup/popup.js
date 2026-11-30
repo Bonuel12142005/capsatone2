@@ -427,7 +427,11 @@ const loadUserState = () => {
             if (userEl) userEl.textContent = username;
             showPane('dashboard');
         } else {
-            showPane('login');
+            chrome.storage.session.get(['pending_google_otp'], (sessionItems) => {
+                const pending = sessionItems.pending_google_otp;
+                if (pending?.email) showOtpSection(pending.email, pending.email_masked);
+                else showPane('login');
+            });
         }
     });
 };
@@ -678,6 +682,7 @@ const handleOtpSubmit = async (e) => {
                 user_id: data.user.id,
                 auth_provider: 'google'
             }, () => {
+                chrome.storage.session.remove('pending_google_otp');
                 loadUserState();
             });
         } else {
@@ -761,7 +766,7 @@ const startOtpResendCountdown = (seconds) => {
     }, 1000);
 };
 
-// ─── GOOGLE AUTHENTICATION VIA CHROME.IDENTITY ──────────────────────────────
+// ─── GOOGLE AUTHENTICATION VIA ECHOTRACE HTTPS BRIDGE ──────────────────────
 let googleAuthFlowActive = false;
 
 const handleGoogleAuth = async () => {
@@ -769,9 +774,7 @@ const handleGoogleAuth = async () => {
     const googleBtn = document.getElementById('google-auth-btn');
     const btnText = document.getElementById('google-btn-text');
 
-    // chrome.identity permits only one interactive web-auth flow at a time.
-    // Guard before any async work so double-clicks and repeated triggers cannot
-    // queue another flow while the first one is still pending.
+    // Guard before async work so repeated clicks cannot open multiple bridge tabs.
     if (googleAuthFlowActive) return;
     googleAuthFlowActive = true;
     if (errorEl) errorEl.classList.add('hidden');
@@ -780,91 +783,10 @@ const handleGoogleAuth = async () => {
     if (btnText) btnText.textContent = "Connecting to Google…";
 
     try {
-        // Fetch server-configured client ID for extension
-        const res = await fetch(`${DEFAULT_API_URL}?route=auth/google-client-id&client_type=extension`);
-        const data = await res.json();
-        const clientId = data?.client_id;
-
-        if (!clientId) {
-            throw new Error("Google Client ID is not configured on the backend.");
-        }
-
-        // Generate PKCE code_verifier and code_challenge
-        const codeVerifier = generateRandomString(64);
-        const codeChallengeHashed = await sha256(codeVerifier);
-        const codeChallenge = base64UrlEncode(codeChallengeHashed);
-
-        const redirectUri = chrome.identity.getRedirectURL();
-        console.log('[EchoTrace Extension] Google OAuth Redirect URI:', redirectUri);
-        const state = generateRandomString(32);
-
-        // Build OAuth2 Authorization URL using response_type=code
-        const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-        authUrl.searchParams.set("client_id", clientId);
-        authUrl.searchParams.set("response_type", "code");
-        authUrl.searchParams.set("redirect_uri", redirectUri);
-        authUrl.searchParams.set("scope", "openid email profile");
-        authUrl.searchParams.set("state", state);
-        authUrl.searchParams.set("code_challenge", codeChallenge);
-        authUrl.searchParams.set("code_challenge_method", "S256");
-        authUrl.searchParams.set("prompt", "select_account");
-        authUrl.searchParams.set("access_type", "offline");
-
-        // The service worker owns the browser-wide flow lock. The popup may
-        // close/reopen while Chrome's auth window is active, so a popup-local
-        // timer must never release the lock before Chrome calls back.
-        const launchResult = await chrome.runtime.sendMessage({
-            action: 'GOOGLE_AUTH_LAUNCH',
-            auth_url: authUrl.toString()
-        });
-        if (!launchResult?.success || !launchResult.redirect_url) {
-            throw new Error(launchResult?.error || 'Google sign-in could not be completed. You can try again.');
-        }
-
-        // Extract authorization code and state from the service-worker result.
-        const parsedUrl = new URL(launchResult.redirect_url);
-        const queryParams = parsedUrl.searchParams;
-
-        const oauthError = queryParams.get("error");
-        const errorDesc = queryParams.get("error_description");
-        if (oauthError) {
-            let msg = `Google OAuth Error: ${oauthError}`;
-            if (oauthError === 'redirect_uri_mismatch') {
-                msg = `Redirect URI mismatch. Please add ${redirectUri} to Authorized Redirect URIs in Google Cloud Console.`;
-            } else if (oauthError === 'access_denied') {
-                msg = "Access was denied by the user or account.";
-            } else if (errorDesc) {
-                msg = `${oauthError}: ${decodeURIComponent(errorDesc)}`;
-            }
-            throw new Error(msg);
-        }
-
-        const returnedState = queryParams.get("state");
-        if (returnedState !== state) {
-            throw new Error("OAuth security state mismatch. Authentication aborted.");
-        }
-
-        const authCode = queryParams.get("code");
-        if (!authCode) {
-            throw new Error("No authorization code returned by Google.");
-        }
-
-        // Exchange authorization code server-side with the same mandatory PKCE verifier.
-        const exchangeRes = await fetch(`${DEFAULT_API_URL}?route=auth/google-code-exchange`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                code: authCode,
-                redirect_uri: redirectUri,
-                code_verifier: codeVerifier
-            })
-        });
-
-        const exchangeData = await exchangeRes.json();
-        if (exchangeRes.ok && exchangeData.success && exchangeData.requires_verification) {
-            showOtpSection(exchangeData.email, exchangeData.email_masked);
-        } else if (errorEl) {
-            errorEl.textContent = exchangeData.error || "Google authorization rejected.";
+        const result = await chrome.runtime.sendMessage({ action: 'GOOGLE_WEB_AUTH_START' });
+        if (!result?.success) throw new Error(result?.error || 'Google sign-in could not be started.');
+        if (errorEl) {
+            errorEl.textContent = 'Continue Google sign-in in the browser tab that just opened.';
             errorEl.classList.remove('hidden');
         }
     } catch (err) {
@@ -1063,6 +985,15 @@ const dismissResults = () => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === "SCAN_RESULT") {
         displayScanResults(message.data);
+        sendResponse({ received: true });
+    } else if (message.action === 'GOOGLE_AUTH_SESSION_READY') {
+        loadUserState();
+        sendResponse({ received: true });
+    } else if (message.action === 'GOOGLE_AUTH_OTP_REQUIRED') {
+        chrome.storage.session.get(['pending_google_otp'], (items) => {
+            const pending = items.pending_google_otp;
+            if (pending?.email) showOtpSection(pending.email, pending.email_masked);
+        });
         sendResponse({ received: true });
     }
 });

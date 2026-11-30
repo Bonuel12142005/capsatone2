@@ -2,13 +2,13 @@
   "manifest_version": 3,
   "name": "EchoTrace Fake Review Detector",
   "version": "1.0.2",
+  "minimum_chrome_version": "102",
   "description": "AI-Powered fake product review detection system that scans e-commerce websites in real time.",
   "permissions": [
     "activeTab",
     "tabs",
     "scripting",
-    "storage",
-    "identity"
+    "storage"
   ],
   "host_permissions": [
     "https://echotrace.site/*",
@@ -65,6 +65,7 @@
         "https://echotrace.site/*"
       ],
       "js": [
+        "scripts/config.js",
         "scripts/dashboard-bridge.js"
       ]
     }

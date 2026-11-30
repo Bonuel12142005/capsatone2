@@ -50,6 +50,8 @@ require_once __DIR__ . '/../models/Notification.php';
 
 // 5. Include Controllers
 require_once __DIR__ . '/../controllers/AuthController.php';
+require_once __DIR__ . '/../services/GoogleAuthService.php';
+require_once __DIR__ . '/../services/GoogleExtensionWebOAuthService.php';
 require_once __DIR__ . '/../controllers/ProductController.php';
 require_once __DIR__ . '/../controllers/ScanController.php';
 require_once __DIR__ . '/../controllers/AdminController.php';
@@ -295,6 +297,59 @@ try {
                 "extension_client_id" => $extCid !== '' ? $extCid : $cid,
                 "configured" => ($effectiveCid !== '')
             ]);
+            break;
+
+        case 'auth/google-extension-start':
+            if ($request_method !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed']);
+                break;
+            }
+            if (!RateLimiter::allow('auth-google-extension-start', (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 10, 60)) {
+                http_response_code(429);
+                echo json_encode(['success' => false, 'error' => 'Too many sign-in attempts. Please wait and try again.']);
+                break;
+            }
+            $response = (new GoogleExtensionWebOAuthService($db))->start($input_data, $_SERVER);
+            if (empty($response['success'])) http_response_code((int)($response['status'] ?? 400));
+            unset($response['status']);
+            echo json_encode($response);
+            break;
+
+        case 'auth/google-extension-callback':
+            if ($request_method !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed']);
+                break;
+            }
+            // Google returns response_mode=form_post so authorization codes are not placed in URLs.
+            $response = (new GoogleExtensionWebOAuthService($db))->callback($input_data, $_COOKIE);
+            if (!empty($response['redirect'])) {
+                header('Cache-Control: no-store');
+                header('Pragma: no-cache');
+                header('Referrer-Policy: no-referrer');
+                header('Location: ' . $response['redirect'], true, 303);
+                exit;
+            }
+            http_response_code((int)($response['status'] ?? 400));
+            echo json_encode(['success' => false, 'error' => $response['error'] ?? 'Google sign-in could not be completed.']);
+            break;
+
+        case 'auth/google-extension-redeem':
+            if ($request_method !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed']);
+                break;
+            }
+            if (!RateLimiter::allow('auth-google-extension-redeem', (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 15, 60)) {
+                http_response_code(429);
+                echo json_encode(['success' => false, 'error' => 'Too many sign-in attempts. Please wait and try again.']);
+                break;
+            }
+            $response = (new GoogleExtensionWebOAuthService($db))->redeem($input_data);
+            if (empty($response['success'])) http_response_code((int)($response['status'] ?? 400));
+            unset($response['status']);
+            echo json_encode($response);
             break;
 
         case 'auth/verify-email':
