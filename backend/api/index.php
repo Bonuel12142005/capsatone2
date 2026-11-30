@@ -1021,6 +1021,9 @@ try {
                 // root rather than inside a second nested directory.
                 $relativePath = substr($filePath, strlen($extDir) + 1);
                 $relativePath = str_replace('\\', '/', $relativePath);
+                if ($relativePath === '' || str_starts_with($relativePath, '/') || str_contains($relativePath, '../')) {
+                    continue;
+                }
 
                 if ($file->isDir()) {
                     $zip->addEmptyDir($relativePath);
