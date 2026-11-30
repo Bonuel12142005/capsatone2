@@ -5,6 +5,23 @@ require_once __DIR__ . '/../backend/config/env.php';
 require_once __DIR__ . '/../backend/services/GoogleAuthService.php';
 require_once __DIR__ . '/../backend/controllers/AuthController.php';
 
+$controller = (new ReflectionClass(AuthController::class))->newInstanceWithoutConstructor();
+$validRedirect = 'https://' . str_repeat('a', 32) . '.chromiumapp.org/';
+$validVerifier = str_repeat('A', 43);
+$invoke = static fn(array $data): array => $controller->googleCodeExchange($data);
+$base = ['code' => 'synthetic-code', 'redirect_uri' => $validRedirect, 'code_verifier' => $validVerifier];
+
+$missing = $base; unset($missing['code_verifier']);
+if (($invoke($missing)['status'] ?? 0) !== 400) exit("Missing PKCE verifier was accepted\n");
+$empty = $base; $empty['code_verifier'] = '';
+if (($invoke($empty)['status'] ?? 0) !== 400) exit("Empty PKCE verifier was accepted\n");
+$invalid = $base; $invalid['code_verifier'] = str_repeat('!', 43);
+if (($invoke($invalid)['status'] ?? 0) !== 400) exit("Invalid PKCE verifier was accepted\n");
+$badRedirect = $base; $badRedirect['redirect_uri'] = 'https://example.com/callback';
+if (($invoke($badRedirect)['status'] ?? 0) !== 400) exit("Invalid extension redirect was accepted\n");
+putenv('GOOGLE_EXTENSION_CLIENT_ID=');
+if (($invoke($base)['status'] ?? 0) !== 503) exit("Valid PKCE path did not reach extension configuration gate\n");
+
 $source = file_get_contents(__DIR__ . '/../backend/controllers/AuthController.php');
 $service = file_get_contents(__DIR__ . '/../backend/services/GoogleAuthService.php');
 if ($source === false || $service === false) exit("Unable to read OAuth sources\n");

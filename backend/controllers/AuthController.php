@@ -309,7 +309,7 @@ class AuthController
     {
         $code = trim((string)($data['code'] ?? ''));
         $redirectUri = trim((string)($data['redirect_uri'] ?? ''));
-        $codeVerifier = !empty($data['code_verifier']) ? trim((string)$data['code_verifier']) : null;
+        $codeVerifier = trim((string)($data['code_verifier'] ?? ''));
 
         if (empty($code)) {
             return ["success" => false, "error" => "Authorization code is required.", "status" => 400];
@@ -319,6 +319,11 @@ class AuthController
             return ["success" => false, "error" => "OAuth redirect URI is required.", "status" => 400];
         }
 
+        require_once __DIR__ . '/../services/GoogleAuthService.php';
+        if (!GoogleAuthService::isValidPkceVerifier($codeVerifier)) {
+            return ["success" => false, "error" => "A valid PKCE code verifier is required.", "status" => 400];
+        }
+
         $redirectParts = parse_url($redirectUri);
         if (!is_array($redirectParts)
             || ($redirectParts['scheme'] ?? '') !== 'https'
@@ -326,8 +331,6 @@ class AuthController
             || (($redirectParts['path'] ?? '/') !== '/')) {
             return ["success" => false, "error" => "Invalid Google extension redirect URI.", "status" => 400];
         }
-
-        require_once __DIR__ . '/../services/GoogleAuthService.php';
 
         $extensionClientId = trim((string)echotrace_env('GOOGLE_EXTENSION_CLIENT_ID', ''));
         if ($extensionClientId === '') {

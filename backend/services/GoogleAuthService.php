@@ -12,6 +12,13 @@ final class GoogleAuthService
         return trim((string)echotrace_env('GOOGLE_CLIENT_ID', ''));
     }
 
+    public static function isValidPkceVerifier(string $verifier): bool
+    {
+        return strlen($verifier) >= 43
+            && strlen($verifier) <= 128
+            && preg_match('/^[A-Za-z0-9._~-]+$/', $verifier) === 1;
+    }
+
     /**
      * Returns all recognized Google OAuth Client IDs (Web, Chrome Extension, etc.)
      *
