@@ -28,6 +28,13 @@ expect(JWT::validate(signedToken(['id' => 1, 'exp' => time() - 1], $testSecret))
 expect(JWT::validate(signedToken(['id' => 1], $testSecret)) === false, 'Token without exp was accepted.');
 
 putenv('ECHOTRACE_JWT_SECRET');
+// Clear the values loaded from the repository .env fixture so this assertion
+// tests the fail-closed behavior rather than the local fixture configuration.
+$envReflection = new ReflectionClass(EchoTraceEnv::class);
+$envProperty = $envReflection->getProperty('env');
+$envProperty->setAccessible(true);
+$envProperty->setValue(null, []);
+unset($_ENV['ECHOTRACE_JWT_SECRET'], $_SERVER['ECHOTRACE_JWT_SECRET']);
 try {
     JWT::generate(['id' => 1]);
     throw new RuntimeException('Missing secret was accepted.');
