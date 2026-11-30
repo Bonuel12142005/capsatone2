@@ -988,8 +988,8 @@ try {
 
         case 'extension/download':
             // Stream the chrome_extension folder as a ZIP file
-            $extDir = __DIR__ . '/../../chrome_extension';
-            if (!is_dir($extDir)) {
+            $extDir = realpath(__DIR__ . '/../../chrome_extension');
+            if ($extDir === false || !is_dir($extDir)) {
                 http_response_code(404);
                 echo json_encode(["success" => false, "error" => "Extension directory not found."]);
                 break;
