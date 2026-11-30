@@ -36,6 +36,20 @@ if (!function_exists('echotrace_env')) {
     }
 }
 
+if (!function_exists('echotrace_ai_url')) {
+    function echotrace_ai_url(): string {
+        $configured = trim((string) echotrace_env('ECHOTRACE_AI_URL', 'http://127.0.0.1:5000'));
+        if ($configured === '') {
+            return 'http://127.0.0.1:5000';
+        }
+        $parts = parse_url($configured);
+        if ($parts === false || empty($parts['scheme']) || empty($parts['host']) || !in_array(strtolower($parts['scheme']), ['http', 'https'], true)) {
+            return 'http://127.0.0.1:5000';
+        }
+        return rtrim($configured, '/');
+    }
+}
+
 (function () {
     $envFile = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '.env';
 
