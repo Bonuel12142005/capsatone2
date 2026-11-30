@@ -1783,9 +1783,10 @@ function removeEchoTraceModal() {
     else host.remove();
 }
 
-function openAnalysisStateModal(state, message) {
+function openAnalysisStateModal(state, message, resultData) {
     var isLoading = state === 'loading';
     var noReviews = state === 'no_reviews';
+    var resultsUnavailable = state === 'results_unavailable';
     var shell = createEchoTraceModal(isLoading ? 'Analyzing Reviews...' : 'Review Analysis Results');
     var stateBox = document.createElement('div');
     stateBox.className = 'state';
@@ -1804,7 +1805,7 @@ function openAnalysisStateModal(state, message) {
     copy.textContent = message;
     stateBox.appendChild(title);
     stateBox.appendChild(copy);
-    if (!isLoading) {
+    if (!isLoading && !resultsUnavailable) {
         var retry = document.createElement('button');
         retry.type = 'button';
         retry.className = 'retry';
@@ -1827,15 +1828,27 @@ function openAnalysisStateModal(state, message) {
         });
         stateBox.appendChild(retry);
     }
+    if (resultsUnavailable && resultData && resultData.scan_id != null) {
+        appendFullReportButton(stateBox, resultData);
+    }
     shell.body.appendChild(stateBox);
 }
 
 function openResultsModal(data) {
-    var results = data && Array.isArray(data.results) ? data.results : [];
-    if (!results.length) {
+    var resultsView = EchoTraceUtils.analysisResultsView(data);
+    if (resultsView.state === 'empty') {
         openAnalysisStateModal('no_reviews', 'No successfully analyzed review text was returned for this scan.');
         return;
     }
+    if (resultsView.state === 'unavailable') {
+        openAnalysisStateModal(
+            'results_unavailable',
+            'The scan reports completed analysis, but its saved review results were not returned. No empty result is being inferred.',
+            data
+        );
+        return;
+    }
+    var results = resultsView.items.map(function(item) { return item.source; });
     var flagged = EchoTraceUtils.flaggedResults(results);
     var genuine = results.filter(function(result) {
         return getClassificationLabel(result) === 'Likely Genuine';
@@ -1883,16 +1896,21 @@ function openResultsModal(data) {
         empty.appendChild(emptyTitle);
         empty.appendChild(emptyCopy);
         shell.body.appendChild(empty);
-        appendFullReportButton(shell.body, data);
-        return;
     }
 
     var sectionTitle = document.createElement('div');
     sectionTitle.className = 'section-title';
-    sectionTitle.textContent = 'Potentially Fake Reviews';
+    sectionTitle.textContent = 'Analyzed Reviews';
+    if (resultsView.partial) {
+        var partialNotice = document.createElement('div');
+        partialNotice.className = 'empty';
+        partialNotice.textContent = 'Showing ' + resultsView.items.length + ' of ' + resultsView.expectedCount + ' saved review results. Some analysis records were unavailable.';
+        shell.body.appendChild(partialNotice);
+    }
     var list = document.createElement('div');
     list.className = 'list';
-    flagged.forEach(function(result, index) {
+    resultsView.items.forEach(function(viewItem, index) {
+        var result = viewItem.source;
         var review = document.createElement('article');
         review.className = 'review';
         review.style.animationDelay = Math.min(index, 6) * 45 + 'ms';
@@ -1900,23 +1918,20 @@ function openResultsModal(data) {
         meta.className = 'review-meta';
         var classification = document.createElement('span');
         classification.className = 'classification';
-        classification.textContent = 'Potentially Fake';
+        classification.textContent = viewItem.classification;
         meta.appendChild(classification);
-        var probability = Number(result.confidence_score);
-        if (Number.isFinite(probability) && probability >= 0 && probability <= 100) {
+        if (viewItem.confidence !== null) {
             var confidence = document.createElement('span');
             confidence.className = 'confidence';
-            confidence.textContent = probability.toFixed(1) + '% model probability';
+            confidence.textContent = viewItem.confidence.toFixed(1) + '% model probability';
             meta.appendChild(confidence);
         }
         var text = document.createElement('div');
         text.className = 'review-text';
-        text.textContent = String(result.text || '');
+        text.textContent = viewItem.text;
         review.appendChild(meta);
         review.appendChild(text);
-        var reasons = Array.isArray(result.fake_reasons) ? result.fake_reasons.filter(function(reason) {
-            return typeof reason === 'string' && reason.trim();
-        }) : [];
+        var reasons = viewItem.fakeReasons;
         if (reasons.length) {
             var reason = document.createElement('div');
             reason.className = 'reason';

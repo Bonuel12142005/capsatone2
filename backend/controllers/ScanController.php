@@ -464,22 +464,7 @@ class ScanController
         }
         $existing_scan = $this->scanHistoryModel->findByRequestId($user_id, $request_id);
         if ($existing_scan) {
-            return [
-                "success" => true,
-                "scan_id" => intval($existing_scan['id']),
-                "trust_score" => floatval($existing_scan['trust_score']),
-                "trust_score_available" => ((intval($existing_scan['fake_count']) + intval($existing_scan['genuine_count'])) > 0),
-                "overall_risk_level" => $existing_scan['risk_level'],
-                "duplicate_request" => true,
-                "persisted" => true,
-                "results" => [],
-                "metrics" => [
-                    "total_scanned" => intval($existing_scan['fake_count']) + intval($existing_scan['genuine_count']) + intval($existing_scan['uncertain_count'] ?? 0),
-                    "fake_detected" => intval($existing_scan['fake_count']),
-                    "genuine_detected" => intval($existing_scan['genuine_count']),
-                    "uncertain_detected" => intval($existing_scan['uncertain_count'] ?? 0)
-                ]
-            ];
+            return $this->buildExistingScanResponse($existing_scan);
         }
 
         if (empty($platform) || empty($external_id) || empty($title) || empty($url)) {
@@ -817,25 +802,105 @@ class ScanController
             error_log('EchoTrace scan persistence failed: ' . $e->getMessage());
             $existing_scan = $this->scanHistoryModel->findByRequestId($user_id, $request_id);
             if ($existing_scan) {
-                return [
-                    "success" => true,
-                    "scan_id" => intval($existing_scan['id']),
-                    "trust_score" => floatval($existing_scan['trust_score']),
-                    "trust_score_available" => ((intval($existing_scan['fake_count']) + intval($existing_scan['genuine_count'])) > 0),
-                    "overall_risk_level" => $existing_scan['risk_level'],
-                    "duplicate_request" => true,
-                    "persisted" => true,
-                    "results" => [],
-                    "metrics" => [
-                        "total_scanned" => intval($existing_scan['fake_count']) + intval($existing_scan['genuine_count']) + intval($existing_scan['uncertain_count'] ?? 0),
-                        "fake_detected" => intval($existing_scan['fake_count']),
-                        "genuine_detected" => intval($existing_scan['genuine_count']),
-                        "uncertain_detected" => intval($existing_scan['uncertain_count'] ?? 0)
-                    ]
-                ];
+                return $this->buildExistingScanResponse($existing_scan);
             }
             return ["success" => false, "error_code" => "persistence_failure", "error" => "The scan was analyzed but could not be saved. No partial audit was recorded."];
         }
+    }
+
+    /**
+     * Return the persisted result rows for an idempotent scan retry. A saved
+     * scan must not be reported as successful with an empty result array: the
+     * extension interprets that shape as an extraction/analysis empty state.
+     */
+    private function buildExistingScanResponse(array $scan): array
+    {
+        $scanId = intval($scan['id'] ?? 0);
+        $productId = intval($scan['product_id'] ?? 0);
+        $decodedIds = json_decode((string)($scan['review_ids_json'] ?? ''), true);
+        $reviewIds = is_array($decodedIds)
+            ? array_values(array_unique(array_filter(array_map('intval', $decodedIds), static fn(int $id): bool => $id > 0)))
+            : [];
+
+        if ($scanId < 1 || $productId < 1 || !$reviewIds) {
+            return [
+                'success' => false,
+                'status' => 409,
+                'error_code' => 'saved_scan_results_unavailable',
+                'error' => 'This scan was already saved, but its associated review results could not be loaded.',
+                'scan_id' => $scanId > 0 ? $scanId : null,
+                'duplicate_request' => true,
+            ];
+        }
+
+        $storedReviews = $this->reviewModel->getReviewsWithAnalysis($productId, $reviewIds);
+        $positions = array_flip($reviewIds);
+        usort($storedReviews, static function (array $left, array $right) use ($positions): int {
+            return ($positions[intval($left['id'] ?? 0)] ?? PHP_INT_MAX)
+                <=> ($positions[intval($right['id'] ?? 0)] ?? PHP_INT_MAX);
+        });
+
+        $results = [];
+        foreach ($storedReviews as $review) {
+            if (empty($review['analysis_id'])) continue;
+
+            $fakeReasons = json_decode((string)($review['fake_reasons'] ?? ''), true);
+            $keywords = json_decode((string)($review['keywords'] ?? ''), true);
+            $results[] = [
+                'id' => $review['external_review_id'] ?? null,
+                'review_id' => intval($review['id']),
+                'text' => (string)($review['review_text'] ?? ''),
+                'author' => (string)($review['author'] ?? 'Anonymous'),
+                'rating' => $review['rating'] ?? null,
+                'is_fake' => intval($review['is_fake'] ?? 0),
+                'confidence_score' => floatval($review['confidence_score'] ?? 0),
+                'classification' => (string)($review['classification'] ?? ''),
+                'risk_level' => (string)($review['risk_level'] ?? ''),
+                'fake_reasons' => is_array($fakeReasons) ? $fakeReasons : [],
+                'sentiment' => $review['sentiment'] ?? null,
+                'emotion' => $review['emotion'] ?? null,
+                'toxicity' => $review['toxicity'] ?? null,
+                'duplicate_group_id' => $review['duplicate_group_id'] ?? null,
+                'keywords' => is_array($keywords) ? $keywords : [],
+                'intent' => $review['intent'] ?? null,
+                'grammar_score' => $review['grammar_score'] ?? null,
+                'language' => $review['language'] ?? null,
+            ];
+        }
+
+        if (!$results) {
+            return [
+                'success' => false,
+                'status' => 409,
+                'error_code' => 'saved_scan_results_unavailable',
+                'error' => 'This scan was already saved, but its associated review results could not be loaded.',
+                'scan_id' => $scanId,
+                'duplicate_request' => true,
+            ];
+        }
+
+        $fakeCount = count(array_filter($results, static fn(array $result): bool => $result['is_fake'] === 1));
+        $uncertainCount = count(array_filter($results, static fn(array $result): bool => str_contains(strtolower($result['classification']), 'uncertain')));
+        $genuineCount = count($results) - $fakeCount - $uncertainCount;
+
+        return [
+            'success' => true,
+            'scan_id' => $scanId,
+            'trust_score' => floatval($scan['trust_score'] ?? 0),
+            'trust_score_available' => (intval($scan['fake_count'] ?? 0) + intval($scan['genuine_count'] ?? 0)) > 0,
+            'overall_risk_level' => (string)($scan['risk_level'] ?? ''),
+            'duplicate_request' => true,
+            'persisted' => true,
+            'partial_results' => count($results) < count($reviewIds),
+            'results' => $results,
+            'metrics' => [
+                'total_scanned' => count($results),
+                'expected_count' => count($reviewIds),
+                'fake_detected' => $fakeCount,
+                'genuine_detected' => $genuineCount,
+                'uncertain_detected' => $uncertainCount,
+            ],
+        ];
     }
 
     private function runLocalFallbackAnalysis(array $payload): array

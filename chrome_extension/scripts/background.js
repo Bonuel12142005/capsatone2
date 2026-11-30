@@ -7,8 +7,13 @@ const DEFAULT_PHP_API = EchoTraceConfig.API_URL;
 const ECHOTRACE_APP_URL = EchoTraceConfig.FRONTEND_URL;
 const PENDING_REPORT_KEY = "pending_dashboard_report";
 let pendingManualScan = null;
+let googleAuthFlowInProgress = false;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'GOOGLE_AUTH_LAUNCH') {
+        launchGoogleAuthFlow(request, sender, sendResponse);
+        return true;
+    }
     if (request.action === 'REQUEST_ACTIVE_TAB_REVIEWS') {
         if (!sender.url || !isEchoTraceDashboard(sender.url)) {
             sendResponse({ success: false, error: 'Only the EchoTrace dashboard may request browser-visible reviews.' });
@@ -40,6 +45,65 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
 });
+
+function launchGoogleAuthFlow(request, sender, sendResponse) {
+    // The popup document can close while Chrome's identity window is open.
+    // Keep the authoritative single-flight lock in the service worker so a
+    // newly opened popup cannot start a second browser-level flow.
+    if (!sender || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup/popup.html')) {
+        sendResponse({ success: false, error_code: 'AUTH_FLOW_FORBIDDEN', error: 'Google sign-in must be started from the EchoTrace extension popup.' });
+        return;
+    }
+    if (googleAuthFlowInProgress) {
+        sendResponse({ success: false, error_code: 'AUTH_FLOW_IN_PROGRESS', error: 'A Google sign-in flow is already in progress. Finish or cancel it before retrying.' });
+        return;
+    }
+
+    let authUrl;
+    try {
+        authUrl = new URL(String(request.auth_url || ''));
+        const challenge = authUrl.searchParams.get('code_challenge') || '';
+        const state = authUrl.searchParams.get('state') || '';
+        const clientId = authUrl.searchParams.get('client_id') || '';
+        if (
+            authUrl.origin !== 'https://accounts.google.com'
+            || authUrl.pathname !== '/o/oauth2/v2/auth'
+            || authUrl.searchParams.get('response_type') !== 'code'
+            || authUrl.searchParams.get('code_challenge_method') !== 'S256'
+            || !/^[A-Za-z0-9_-]{43}$/.test(challenge)
+            || !/^[A-Za-z0-9_-]{16,128}$/.test(state)
+            || !/^[A-Za-z0-9.-]+\.apps\.googleusercontent\.com$/.test(clientId)
+            || authUrl.searchParams.get('redirect_uri') !== chrome.identity.getRedirectURL()
+        ) {
+            throw new Error('invalid_auth_request');
+        }
+    } catch (_) {
+        sendResponse({ success: false, error_code: 'AUTH_REQUEST_INVALID', error: 'Google sign-in could not be started safely. Please try again.' });
+        return;
+    }
+
+    googleAuthFlowInProgress = true;
+    let completed = false;
+    const complete = (result) => {
+        if (completed) return;
+        completed = true;
+        googleAuthFlowInProgress = false;
+        try { sendResponse(result); } catch (_) { /* popup may have closed */ }
+    };
+
+    try {
+        chrome.identity.launchWebAuthFlow({ url: authUrl.toString(), interactive: true }, (redirectUrl) => {
+            const apiError = chrome.runtime.lastError;
+            if (apiError || !redirectUrl) {
+                complete({ success: false, error_code: 'AUTH_FLOW_CANCELLED', error: 'Google sign-in was cancelled or could not be completed. You can try again.' });
+                return;
+            }
+            complete({ success: true, redirect_url: redirectUrl });
+        });
+    } catch (_) {
+        complete({ success: false, error_code: 'AUTH_FLOW_START_FAILED', error: 'Google sign-in could not be started. You can try again.' });
+    }
+}
 
 chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
     if (request?.action !== 'MANUAL_URL_SCAN' || !sender.url || !isEchoTraceDashboard(sender.url)) return;

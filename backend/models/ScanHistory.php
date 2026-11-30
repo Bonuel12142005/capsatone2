@@ -34,7 +34,7 @@ class ScanHistory {
     }
 
     public function findByRequestId($user_id, $request_id) {
-        $query = "SELECT id, trust_score, fake_count, genuine_count, uncertain_count, risk_level, duration_ms, review_source, scan_date
+        $query = "SELECT id, product_id, review_ids_json, trust_score, fake_count, genuine_count, uncertain_count, risk_level, duration_ms, review_source, scan_date
                   FROM scan_history
                   WHERE user_id = :user_id AND request_id = :request_id
                   LIMIT 1";
