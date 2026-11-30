@@ -68,10 +68,10 @@ class Review {
                              ra.classification, ra.risk_level, ra.language, ra.fake_reasons 
                       FROM reviews r 
                       LEFT JOIN review_analysis ra ON r.id = ra.review_id 
-                      WHERE r.id IN ($placeholders)
+                      WHERE r.product_id = ? AND r.id IN ($placeholders)
                       ORDER BY r.id ASC";
             $stmt = $this->conn->prepare($query);
-            $stmt->execute($review_ids);
+            $stmt->execute(array_merge([(int)$product_id], array_map('intval', $review_ids)));
         } else {
             $query = "SELECT r.*, ra.id AS analysis_id, ra.is_fake, ra.confidence_score, ra.sentiment, ra.emotion, ra.toxicity, 
                              ra.duplicate_group_id, ra.keywords, ra.intent, ra.grammar_score, 

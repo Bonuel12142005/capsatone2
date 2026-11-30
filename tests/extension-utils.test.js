@@ -31,3 +31,17 @@ test('primary flagged results exclude genuine and uncertain predictions', () => 
     ]);
     assert.deepEqual(flagged.map((item) => item.id), [1]);
 });
+
+test('Shopee diagnostics serialize as JSON without emitting source review text', () => {
+    const diagnostic = { site: 'shopee', candidate_containers: 0, rejection_reasons: {} };
+    const serialized = utils.serializeDiagnostic(diagnostic);
+    assert.equal(serialized, JSON.stringify(diagnostic));
+    assert.doesNotMatch(serialized, /\[object Object\]/);
+    assert.doesNotMatch(serialized, /review text|reviewer name/i);
+});
+
+test('Shopee diagnostic serialization failure returns a safe fallback', () => {
+    const circular = {};
+    circular.self = circular;
+    assert.equal(utils.serializeDiagnostic(circular), '{"error":"diagnostic_serialization_failed"}');
+});

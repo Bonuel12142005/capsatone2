@@ -165,7 +165,7 @@ function extractShopeeReviews() {
 
     var section = findShopeeRatingsSection();
     if (!section) {
-        console.warn('[EchoTrace][Shopee] Diagnostic:', diagnostics);
+        console.warn('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic(diagnostics));
         return reviews;
     }
     diagnostics.review_section = 'found';
@@ -174,9 +174,16 @@ function extractShopeeReviews() {
     console.log('[EchoTrace][Shopee] Found', cards.length, 'review cards in', Date.now() - startTime, 'ms');
 
     if (cards.length === 0) {
-        // Log first container for diagnostic
-        console.warn('[EchoTrace][Shopee] No review cards extracted. First container outerHTML:',
-            section.outerHTML ? section.outerHTML.slice(0, 500) : '(unavailable)');
+        // Keep diagnostics structural; never log review text or page markup.
+        console.warn('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic({
+            site: 'shopee',
+            page_state: diagnostics.page_state,
+            review_section: 'found',
+            section_tag: section.tagName || null,
+            section_child_count: section.children ? section.children.length : 0,
+            candidate_containers: 0,
+            valid_reviews: 0
+        }));
         return reviews;
     }
 
@@ -238,7 +245,7 @@ function extractShopeeReviews() {
     diagnostics.candidate_containers = cards.length;
     diagnostics.candidates_with_text = cards.length - (reasons.no_text || 0);
     diagnostics.valid_reviews = reviews.length;
-    console.log('[EchoTrace][Shopee] Diagnostic:', diagnostics);
+    console.log('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic(diagnostics));
 
     return reviews;
 }
@@ -284,7 +291,7 @@ function extractTextFromCard(card) {
 function installShopeeDiagnostic() {
     window.__echoTraceDiag = function() {
         console.group('[EchoTrace][Shopee] DOM Diagnostic');
-        console.log('URL:', window.location.href);
+        console.log('Page origin:', window.location.origin);
 
         // Find ratings section candidates
         var candidates = Array.from(document.querySelectorAll('*')).filter(function(el) {
@@ -294,7 +301,7 @@ function installShopeeDiagnostic() {
         console.log('Ratings section candidates:', candidates.length);
         candidates.forEach(function(el, i) {
             console.log('  Candidate', i, '| tag:', el.tagName, '| class:', el.className.slice(0, 80),
-                '| children:', el.children.length, '| text preview:', el.innerText.slice(0, 60));
+                '| children:', el.children.length, '| text length:', (el.innerText || '').length);
         });
 
         // Find the main ratings section
@@ -309,8 +316,7 @@ function installShopeeDiagnostic() {
             var textLen = (child.innerText || '').trim().length;
             console.log('  Child', i, '| tag:', child.tagName,
                 '| class:', (child.className || '').slice(0, 60),
-                '| svgs:', starCount, '| textLen:', textLen,
-                '| text:', (child.innerText || '').slice(0, 60));
+                '| svgs:', starCount, '| textLen:', textLen);
         });
 
         // Run the structural extractor and show what it found
@@ -319,7 +325,7 @@ function installShopeeDiagnostic() {
         cards.forEach(function(card, i) {
             var txt = extractTextFromCard(card);
             console.log('  Card', i, '| class:', (card.className || '').slice(0, 60),
-                '| text:', txt.slice(0, 80) || '(no text)');
+                '| text length:', txt.length);
         });
 
         console.groupEnd();
@@ -1783,9 +1789,10 @@ function removeEchoTraceModal() {
     else host.remove();
 }
 
-function openAnalysisStateModal(state, message) {
+function openAnalysisStateModal(state, message, resultData) {
     var isLoading = state === 'loading';
     var noReviews = state === 'no_reviews';
+    var resultsUnavailable = state === 'results_unavailable';
     var shell = createEchoTraceModal(isLoading ? 'Analyzing Reviews...' : 'Review Analysis Results');
     var stateBox = document.createElement('div');
     stateBox.className = 'state';
@@ -1804,7 +1811,7 @@ function openAnalysisStateModal(state, message) {
     copy.textContent = message;
     stateBox.appendChild(title);
     stateBox.appendChild(copy);
-    if (!isLoading) {
+    if (!isLoading && !resultsUnavailable) {
         var retry = document.createElement('button');
         retry.type = 'button';
         retry.className = 'retry';
@@ -1827,15 +1834,27 @@ function openAnalysisStateModal(state, message) {
         });
         stateBox.appendChild(retry);
     }
+    if (resultsUnavailable && resultData && resultData.scan_id != null) {
+        appendFullReportButton(stateBox, resultData);
+    }
     shell.body.appendChild(stateBox);
 }
 
 function openResultsModal(data) {
-    var results = data && Array.isArray(data.results) ? data.results : [];
-    if (!results.length) {
+    var resultsView = EchoTraceUtils.analysisResultsView(data);
+    if (resultsView.state === 'empty') {
         openAnalysisStateModal('no_reviews', 'No successfully analyzed review text was returned for this scan.');
         return;
     }
+    if (resultsView.state === 'unavailable') {
+        openAnalysisStateModal(
+            'results_unavailable',
+            'The scan reports completed analysis, but its saved review results were not returned. No empty result is being inferred.',
+            data
+        );
+        return;
+    }
+    var results = resultsView.items.map(function(item) { return item.source; });
     var flagged = EchoTraceUtils.flaggedResults(results);
     var genuine = results.filter(function(result) {
         return getClassificationLabel(result) === 'Likely Genuine';
@@ -1883,16 +1902,21 @@ function openResultsModal(data) {
         empty.appendChild(emptyTitle);
         empty.appendChild(emptyCopy);
         shell.body.appendChild(empty);
-        appendFullReportButton(shell.body, data);
-        return;
     }
 
     var sectionTitle = document.createElement('div');
     sectionTitle.className = 'section-title';
-    sectionTitle.textContent = 'Potentially Fake Reviews';
+    sectionTitle.textContent = 'Analyzed Reviews';
+    if (resultsView.partial) {
+        var partialNotice = document.createElement('div');
+        partialNotice.className = 'empty';
+        partialNotice.textContent = 'Showing ' + resultsView.items.length + ' of ' + resultsView.expectedCount + ' saved review results. Some analysis records were unavailable.';
+        shell.body.appendChild(partialNotice);
+    }
     var list = document.createElement('div');
     list.className = 'list';
-    flagged.forEach(function(result, index) {
+    resultsView.items.forEach(function(viewItem, index) {
+        var result = viewItem.source;
         var review = document.createElement('article');
         review.className = 'review';
         review.style.animationDelay = Math.min(index, 6) * 45 + 'ms';
@@ -1900,23 +1924,20 @@ function openResultsModal(data) {
         meta.className = 'review-meta';
         var classification = document.createElement('span');
         classification.className = 'classification';
-        classification.textContent = 'Potentially Fake';
+        classification.textContent = viewItem.classification;
         meta.appendChild(classification);
-        var probability = Number(result.confidence_score);
-        if (Number.isFinite(probability) && probability >= 0 && probability <= 100) {
+        if (viewItem.confidence !== null) {
             var confidence = document.createElement('span');
             confidence.className = 'confidence';
-            confidence.textContent = probability.toFixed(1) + '% model probability';
+            confidence.textContent = viewItem.confidence.toFixed(1) + '% model probability';
             meta.appendChild(confidence);
         }
         var text = document.createElement('div');
         text.className = 'review-text';
-        text.textContent = String(result.text || '');
+        text.textContent = viewItem.text;
         review.appendChild(meta);
         review.appendChild(text);
-        var reasons = Array.isArray(result.fake_reasons) ? result.fake_reasons.filter(function(reason) {
-            return typeof reason === 'string' && reason.trim();
-        }) : [];
+        var reasons = viewItem.fakeReasons;
         if (reasons.length) {
             var reason = document.createElement('div');
             reason.className = 'reason';

@@ -763,18 +763,6 @@ const startOtpResendCountdown = (seconds) => {
 
 // ─── GOOGLE AUTHENTICATION VIA CHROME.IDENTITY ──────────────────────────────
 let googleAuthFlowActive = false;
-let googleAuthFlowTimer = null;
-let googleAuthFlowGeneration = 0;
-const GOOGLE_AUTH_FLOW_TIMEOUT_MS = 120000;
-
-const releaseGoogleAuthFlow = (generation) => {
-    if (generation !== googleAuthFlowGeneration) return;
-    googleAuthFlowActive = false;
-    if (googleAuthFlowTimer !== null) {
-        clearTimeout(googleAuthFlowTimer);
-        googleAuthFlowTimer = null;
-    }
-};
 
 const handleGoogleAuth = async () => {
     const errorEl = document.getElementById('login-error');
@@ -786,23 +774,10 @@ const handleGoogleAuth = async () => {
     // queue another flow while the first one is still pending.
     if (googleAuthFlowActive) return;
     googleAuthFlowActive = true;
-    const flowGeneration = ++googleAuthFlowGeneration;
-
     if (errorEl) errorEl.classList.add('hidden');
 
     if (googleBtn) googleBtn.disabled = true;
     if (btnText) btnText.textContent = "Connecting to Google…";
-
-    googleAuthFlowTimer = setTimeout(() => {
-        if (flowGeneration !== googleAuthFlowGeneration || !googleAuthFlowActive) return;
-        if (errorEl) {
-            errorEl.textContent = 'Google sign-in timed out. Please try again.';
-            errorEl.classList.remove('hidden');
-        }
-        releaseGoogleAuthFlow(flowGeneration);
-        if (googleBtn) googleBtn.disabled = false;
-        if (btnText) btnText.textContent = "Continue with Google";
-    }, GOOGLE_AUTH_FLOW_TIMEOUT_MS);
 
     try {
         // Fetch server-configured client ID for extension
@@ -835,99 +810,70 @@ const handleGoogleAuth = async () => {
         authUrl.searchParams.set("prompt", "select_account");
         authUrl.searchParams.set("access_type", "offline");
 
-        chrome.identity.launchWebAuthFlow(
-            {
-                url: authUrl.toString(),
-                interactive: true
-            },
-            async (redirectUrl) => {
-                if (chrome.runtime.lastError || !redirectUrl) {
-                    const rawMsg = chrome.runtime.lastError?.message || "Google sign-in was cancelled.";
-                    let friendlyMsg = rawMsg;
-                    if (rawMsg.includes("User cancelled") || rawMsg.includes("canceled")) {
-                        friendlyMsg = "Google sign-in cancelled.";
-                    } else if (rawMsg.includes("redirect_uri_mismatch") || rawMsg.includes("bad client id") || rawMsg.includes("authorization page could not be loaded")) {
-                        friendlyMsg = `OAuth configuration issue: Ensure redirect URI ${redirectUri} is registered in Google Cloud Console.`;
-                    }
-                    if (errorEl) {
-                        errorEl.textContent = friendlyMsg;
-                        errorEl.classList.remove('hidden');
-                    }
-                    releaseGoogleAuthFlow(flowGeneration);
-                    if (googleBtn) googleBtn.disabled = false;
-                    if (btnText) btnText.textContent = "Continue with Google";
-                    return;
-                }
+        // The service worker owns the browser-wide flow lock. The popup may
+        // close/reopen while Chrome's auth window is active, so a popup-local
+        // timer must never release the lock before Chrome calls back.
+        const launchResult = await chrome.runtime.sendMessage({
+            action: 'GOOGLE_AUTH_LAUNCH',
+            auth_url: authUrl.toString()
+        });
+        if (!launchResult?.success || !launchResult.redirect_url) {
+            throw new Error(launchResult?.error || 'Google sign-in could not be completed. You can try again.');
+        }
 
-                // Extract authorization code and state from redirect URL
-                try {
-                    const parsedUrl = new URL(redirectUrl);
-                    const queryParams = parsedUrl.searchParams;
+        // Extract authorization code and state from the service-worker result.
+        const parsedUrl = new URL(launchResult.redirect_url);
+        const queryParams = parsedUrl.searchParams;
 
-                    // Check for OAuth error response
-                    const oauthError = queryParams.get("error");
-                    const errorDesc = queryParams.get("error_description");
-                    if (oauthError) {
-                        let msg = `Google OAuth Error: ${oauthError}`;
-                        if (oauthError === 'redirect_uri_mismatch') {
-                            msg = `Redirect URI mismatch. Please add ${redirectUri} to Authorized Redirect URIs in Google Cloud Console.`;
-                        } else if (oauthError === 'access_denied') {
-                            msg = "Access was denied by the user or account.";
-                        } else if (errorDesc) {
-                            msg = `${oauthError}: ${decodeURIComponent(errorDesc)}`;
-                        }
-                        throw new Error(msg);
-                    }
-
-                    const returnedState = queryParams.get("state");
-                    if (returnedState !== state) {
-                        throw new Error("OAuth security state mismatch. Authentication aborted.");
-                    }
-
-                    const authCode = queryParams.get("code");
-                    if (!authCode) {
-                        throw new Error("No authorization code returned by Google.");
-                    }
-
-                    // Exchange authorization code server-side with PKCE verifier
-                    const exchangeRes = await fetch(`${DEFAULT_API_URL}?route=auth/google-code-exchange`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            code: authCode,
-                            redirect_uri: redirectUri,
-                            code_verifier: codeVerifier
-                        })
-                    });
-
-                    const exchangeData = await exchangeRes.json();
-                    if (exchangeRes.ok && exchangeData.success && exchangeData.requires_verification) {
-                        // Display OTP verification UI in extension popup!
-                        showOtpSection(exchangeData.email, exchangeData.email_masked);
-                    } else {
-                        if (errorEl) {
-                            errorEl.textContent = exchangeData.error || "Google authorization rejected.";
-                            errorEl.classList.remove('hidden');
-                        }
-                    }
-                } catch (parseErr) {
-                    if (errorEl) {
-                        errorEl.textContent = parseErr.message || "Failed to process Google sign-in.";
-                        errorEl.classList.remove('hidden');
-                    }
-                } finally {
-                    releaseGoogleAuthFlow(flowGeneration);
-                    if (googleBtn) googleBtn.disabled = false;
-                    if (btnText) btnText.textContent = "Continue with Google";
-                }
+        const oauthError = queryParams.get("error");
+        const errorDesc = queryParams.get("error_description");
+        if (oauthError) {
+            let msg = `Google OAuth Error: ${oauthError}`;
+            if (oauthError === 'redirect_uri_mismatch') {
+                msg = `Redirect URI mismatch. Please add ${redirectUri} to Authorized Redirect URIs in Google Cloud Console.`;
+            } else if (oauthError === 'access_denied') {
+                msg = "Access was denied by the user or account.";
+            } else if (errorDesc) {
+                msg = `${oauthError}: ${decodeURIComponent(errorDesc)}`;
             }
-        );
+            throw new Error(msg);
+        }
+
+        const returnedState = queryParams.get("state");
+        if (returnedState !== state) {
+            throw new Error("OAuth security state mismatch. Authentication aborted.");
+        }
+
+        const authCode = queryParams.get("code");
+        if (!authCode) {
+            throw new Error("No authorization code returned by Google.");
+        }
+
+        // Exchange authorization code server-side with the same mandatory PKCE verifier.
+        const exchangeRes = await fetch(`${DEFAULT_API_URL}?route=auth/google-code-exchange`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                code: authCode,
+                redirect_uri: redirectUri,
+                code_verifier: codeVerifier
+            })
+        });
+
+        const exchangeData = await exchangeRes.json();
+        if (exchangeRes.ok && exchangeData.success && exchangeData.requires_verification) {
+            showOtpSection(exchangeData.email, exchangeData.email_masked);
+        } else if (errorEl) {
+            errorEl.textContent = exchangeData.error || "Google authorization rejected.";
+            errorEl.classList.remove('hidden');
+        }
     } catch (err) {
-        releaseGoogleAuthFlow(flowGeneration);
         if (errorEl) {
             errorEl.textContent = err.message || "Could not start Google sign-in.";
             errorEl.classList.remove('hidden');
         }
+    } finally {
+        googleAuthFlowActive = false;
         if (googleBtn) googleBtn.disabled = false;
         if (btnText) btnText.textContent = "Continue with Google";
     }
