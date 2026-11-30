@@ -762,15 +762,47 @@ const startOtpResendCountdown = (seconds) => {
 };
 
 // ─── GOOGLE AUTHENTICATION VIA CHROME.IDENTITY ──────────────────────────────
+let googleAuthFlowActive = false;
+let googleAuthFlowTimer = null;
+let googleAuthFlowGeneration = 0;
+const GOOGLE_AUTH_FLOW_TIMEOUT_MS = 120000;
+
+const releaseGoogleAuthFlow = (generation) => {
+    if (generation !== googleAuthFlowGeneration) return;
+    googleAuthFlowActive = false;
+    if (googleAuthFlowTimer !== null) {
+        clearTimeout(googleAuthFlowTimer);
+        googleAuthFlowTimer = null;
+    }
+};
+
 const handleGoogleAuth = async () => {
     const errorEl = document.getElementById('login-error');
     const googleBtn = document.getElementById('google-auth-btn');
     const btnText = document.getElementById('google-btn-text');
 
+    // chrome.identity permits only one interactive web-auth flow at a time.
+    // Guard before any async work so double-clicks and repeated triggers cannot
+    // queue another flow while the first one is still pending.
+    if (googleAuthFlowActive) return;
+    googleAuthFlowActive = true;
+    const flowGeneration = ++googleAuthFlowGeneration;
+
     if (errorEl) errorEl.classList.add('hidden');
 
     if (googleBtn) googleBtn.disabled = true;
     if (btnText) btnText.textContent = "Connecting to Google…";
+
+    googleAuthFlowTimer = setTimeout(() => {
+        if (flowGeneration !== googleAuthFlowGeneration || !googleAuthFlowActive) return;
+        if (errorEl) {
+            errorEl.textContent = 'Google sign-in timed out. Please try again.';
+            errorEl.classList.remove('hidden');
+        }
+        releaseGoogleAuthFlow(flowGeneration);
+        if (googleBtn) googleBtn.disabled = false;
+        if (btnText) btnText.textContent = "Continue with Google";
+    }, GOOGLE_AUTH_FLOW_TIMEOUT_MS);
 
     try {
         // Fetch server-configured client ID for extension
@@ -821,6 +853,7 @@ const handleGoogleAuth = async () => {
                         errorEl.textContent = friendlyMsg;
                         errorEl.classList.remove('hidden');
                     }
+                    releaseGoogleAuthFlow(flowGeneration);
                     if (googleBtn) googleBtn.disabled = false;
                     if (btnText) btnText.textContent = "Continue with Google";
                     return;
@@ -883,12 +916,14 @@ const handleGoogleAuth = async () => {
                         errorEl.classList.remove('hidden');
                     }
                 } finally {
+                    releaseGoogleAuthFlow(flowGeneration);
                     if (googleBtn) googleBtn.disabled = false;
                     if (btnText) btnText.textContent = "Continue with Google";
                 }
             }
         );
     } catch (err) {
+        releaseGoogleAuthFlow(flowGeneration);
         if (errorEl) {
             errorEl.textContent = err.message || "Could not start Google sign-in.";
             errorEl.classList.remove('hidden');
