@@ -20,7 +20,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 try:
-    from PIL import Image, ImageEnhance, ImageOps
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
     from PIL.Image import Resampling
     import pytesseract
     from pytesseract import Output
@@ -28,6 +28,7 @@ try:
 except ImportError as exc:  # The API remains available and reports 503 safely.
     Image = None
     ImageEnhance = None
+    ImageFilter = None
     ImageOps = None
     Resampling = None
     pytesseract = None
@@ -50,9 +51,8 @@ NOISE_LINE_PATTERNS = (
     r"^(?:customer\s+)?reviews?$",
     r"^(?:bukti tayang|dari pembeli|see all|buy now|add to cart|chat now|follow|share|helpful|report|reply)$",
     r"^(?:baru|gold|platinum|verified purchase|options?\b)",
-    r"\b(?:bintang|stars?)\b",
-    r"^(?:\d{1,2}[:.]\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?:\s|$)",
-    r"\.\.\.$",
+    r"^\d(?:[.,]\d+)?\s*(?:bintang|stars?)(?:\s+out of\s+\d)?$",
+    r"^(?:\d{1,2}[:.]\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2})(?:\s|$)",
     r"^(?:₱|php|rm)\s*[\d,.]+$",
 )
 
@@ -95,7 +95,7 @@ def _is_noise_line(text: str) -> bool:
         return True
     if len(letters) / max(len(normalized), 1) < 0.35:
         return True
-    match_text = re.sub(r"^[^a-z]+", "", normalized)
+    match_text = re.sub(r"^[^a-z0-9]+", "", normalized)
     ui_words = {"add", "buy", "cart", "chat", "follow", "helpful", "now", "reply", "report", "share", "to"}
     words = re.findall(r"[a-z]+", match_text)
     if len(words) >= 2 and all(word in ui_words for word in words):
@@ -115,12 +115,37 @@ def _preprocess(image: Any) -> Any:
     image = ImageOps.exif_transpose(image).convert("RGB")
     width, height = image.size
     longest = max(width, height)
-    if longest > 2400:
-        scale = 2400 / longest
-        image = image.resize((max(1, int(width * scale)), max(1, int(height * scale))), Resampling.LANCZOS)
-    gray = ImageOps.grayscale(image)
-    gray = ImageOps.autocontrast(gray)
+    scale = min(2.0, 2400 / longest, max(1.0, 1000 / min(width, height)))
+    if scale != 1:
+        image = image.resize((max(1, round(width * scale)), max(1, round(height * scale))), Resampling.LANCZOS)
+    gray = ImageOps.autocontrast(ImageOps.grayscale(image), cutoff=0.5)
+    # Dark-mode reviews need dark text on a light background for Tesseract.
+    if sum(gray.histogram()[:96]) > gray.width * gray.height * 0.65:
+        gray = ImageOps.invert(gray)
+    gray = _deskew(gray)
     return ImageEnhance.Sharpness(gray).enhance(1.15)
+
+
+def _deskew(gray: Any) -> Any:
+    # Compare row ink projections on a bounded thumbnail. Leave level UI
+    # screenshots alone unless rotation makes the text rows clearly stronger.
+    sample = gray.copy()
+    sample.thumbnail((480, 480), Resampling.LANCZOS)
+    ink = sample.point(lambda pixel: 1 if pixel < 128 else 0)
+    if ink.getbbox() is None:
+        return gray
+
+    def score(angle: int) -> int:
+        pixels = (ink.rotate(angle, fillcolor=0) if angle else ink).tobytes()
+        width = ink.width
+        rows = [sum(pixels[start:start + width]) for start in range(0, len(pixels), width)]
+        return sum((current - previous) ** 2 for previous, current in zip(rows, rows[1:]))
+
+    original = score(0)
+    angle = max((-3, -2, -1, 1, 2, 3), key=score)
+    if score(angle) > original * 1.15:
+        return gray.rotate(angle, resample=Resampling.BICUBIC, fillcolor=255)
+    return gray
 
 
 def _resolve_tesseract_cmd() -> str | None:
@@ -177,13 +202,13 @@ def _ocr_language() -> tuple[str, list[str]]:
     return "eng", warnings
 
 
-def _extract_blocks(image: Any, language: str) -> list[tuple[str, str, float | None]]:
+def _extract_blocks(image: Any, language: str, page_mode: int = 6) -> list[tuple[str, str, float | None]]:
     if pytesseract is None or Output is None:
         raise RuntimeError("pytesseract is not installed or configured")
     data = pytesseract.image_to_data(
         image,
         lang=language,
-        config="--oem 3 --psm 6",
+        config=f"--oem 3 --psm {page_mode}",
         output_type=Output.DICT,
     )
     lines: dict[tuple[int, int, int], list[dict[str, Any]]] = defaultdict(list)
@@ -239,7 +264,7 @@ def _extract_blocks(image: Any, language: str) -> list[tuple[str, str, float | N
     # Wrapped lines in one review are normally close together. A larger visual
     # gap is treated as the boundary between adjacent review cards. The lower
     # bound prevents small OCR coordinate errors from splitting one review.
-    boundary_gap = max(18.0, float(median(line_heights)) * 1.65)
+    boundary_gap = max(14.0, float(median(line_heights)) * 1.25)
     segments: list[list[dict[str, Any]]] = []
     current = [review_lines[0]]
     for line in review_lines[1:]:
@@ -317,6 +342,10 @@ def extract_reviews(file_storages: list[Any], platform: str = "auto", title: str
             image.load()
             processed = _preprocess(image)
             blocks = _extract_blocks(processed, language)
+            if not blocks:
+                # Sparse cards may be missed when interpreted as a uniform paragraph.
+                fallback = processed.filter(ImageFilter.MedianFilter(size=3))
+                blocks = _extract_blocks(fallback, language, page_mode=11)
         except Exception as exc:
             logger.warning("OCR image %s failed: %s", image_index + 1, str(exc)[:180])
             image_warnings.append(f"Screenshot {image_index + 1} could not be read safely; it was skipped.")
