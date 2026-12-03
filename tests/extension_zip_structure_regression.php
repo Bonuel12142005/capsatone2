@@ -5,7 +5,7 @@ $root = sys_get_temp_dir() . '/echotrace-extension-fixture-' . bin2hex(random_by
 $zipPath = sys_get_temp_dir() . '/echotrace-extension-test-' . bin2hex(random_bytes(4)) . '.zip';
 mkdir($root . '/scripts', 0777, true);
 file_put_contents($root . '/manifest.json', '{}');
-file_put_contents($root . '/scripts/config.js', 'const API_BASE = "https://echotrace.site";');
+file_put_contents($root . '/scripts/config.js', 'const API_BASE = "https://echotrace.website";');
 
 $zip = new ZipArchive();
 if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {

@@ -8,7 +8,7 @@ const { createHash, webcrypto } = require('node:crypto');
 const extensionRoot = path.join(__dirname, '..', 'chrome_extension');
 const workerSource = fs.readFileSync(path.join(extensionRoot, 'scripts', 'background.js'), 'utf8');
 const popupSource = fs.readFileSync(path.join(extensionRoot, 'popup', 'popup.js'), 'utf8');
-const origin = 'https://echotrace.site';
+const origin = 'https://echotrace.website';
 const extensionId = 'a'.repeat(32);
 const pendingKey = 'pending_google_web_auth';
 
@@ -104,7 +104,7 @@ test('an expired tab can be retried without a worker restart or terminal message
 
 test('failed launches clear pending state and a non-popup sender cannot start a flow', async () => {
   const worker = makeWorker();
-  assert.equal((await worker.start('https://echotrace.site/')).error_code, 'AUTH_FLOW_FORBIDDEN');
+  assert.equal((await worker.start('https://echotrace.website/')).error_code, 'AUTH_FLOW_FORBIDDEN');
   worker.failNextLaunch();
   assert.equal((await worker.start()).error_code, 'AUTH_FLOW_START_FAILED');
   assert.equal(worker.stored[pendingKey], undefined);

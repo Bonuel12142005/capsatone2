@@ -4,7 +4,7 @@
 
 const EchoTraceConfig = (() => {
     // Production release endpoints. No AI service credentials belong in the extension.
-    const TRUSTED_ORIGIN = "https://echotrace.site";
+    const TRUSTED_ORIGIN = "https://echotrace.website";
     const TRUSTED_API_URL = `${TRUSTED_ORIGIN}/backend/api/index.php`;
     const TRUSTED_FRONTEND_URL = `${TRUSTED_ORIGIN}/`;
 

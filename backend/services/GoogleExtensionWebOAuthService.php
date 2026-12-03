@@ -5,7 +5,7 @@ declare(strict_types=1);
 final class GoogleExtensionWebOAuthService
 {
     private static $cookieWriterForTests = null;
-    public const PRODUCTION_ORIGIN = 'https://echotrace.site';
+    public const PRODUCTION_ORIGIN = 'https://echotrace.website';
     public const CALLBACK_PATH = '/backend/api/index.php';
     public const CALLBACK_ROUTE = 'auth/google-extension-callback';
     public const BRIDGE_PATH = '/google-extension-auth.html';

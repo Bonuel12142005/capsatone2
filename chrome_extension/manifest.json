@@ -11,7 +11,7 @@
     "storage"
   ],
   "host_permissions": [
-    "https://echotrace.site/*",
+    "https://echotrace.website/*",
     "*://*.amazon.com/*",
     "*://*.amazon.co.uk/*",
     "*://*.amazon.com.ph/*",
@@ -33,7 +33,7 @@
   },
   "externally_connectable": {
     "matches": [
-      "https://echotrace.site/*"
+      "https://echotrace.website/*"
     ]
   },
   "content_scripts": [
@@ -62,7 +62,7 @@
     },
     {
       "matches": [
-        "https://echotrace.site/*"
+        "https://echotrace.website/*"
       ],
       "js": [
         "scripts/config.js",
