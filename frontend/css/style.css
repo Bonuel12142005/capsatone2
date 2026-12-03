@@ -2302,3 +2302,52 @@ html[data-theme="light"] #paste-reviews-modal-panel label {
     width: 100%;
   }
 }
+
+/* Keep the existing landing layout readable against its dark panels. */
+#view-landing {
+    --landing-copy: #cbd5e1;
+}
+
+[data-theme="light"] #view-landing {
+    --landing-copy: var(--text-secondary);
+}
+
+#view-landing p {
+    line-height: 1.65;
+    max-width: 65ch;
+}
+
+#view-landing :is(p.text-gray-400, .text-gray-500, .text-gray-600) {
+    color: var(--landing-copy) !important;
+}
+
+#view-landing h1 {
+    font-size: clamp(2.125rem, 5.4vw, 3.75rem);
+    line-height: 1.12;
+    text-wrap: balance;
+}
+
+#view-landing h1 + p {
+    font-size: clamp(1rem, 1.8vw, 1.25rem);
+}
+
+#view-landing button,
+#view-landing a {
+    min-height: 44px;
+}
+
+#view-landing button.bg-gradient-to-r {
+    color: #071923;
+}
+
+@media (max-width: 480px) {
+    #view-landing {
+        padding-block: 2.5rem;
+    }
+
+    #view-landing h1 + p + div > :is(a, button) {
+        width: 100%;
+        justify-content: center;
+        padding-inline: 1rem;
+    }
+}

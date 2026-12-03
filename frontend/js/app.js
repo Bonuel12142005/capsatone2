@@ -73,6 +73,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // Listen for auth state changes
     window.addEventListener('authChange', () => {
         updateNavbar();
+        if (dashboardHistoryOwner !== null && dashboardHistoryOwner !== EchoTraceAuth.getUser()?.id) {
+            clearDashboardHistory();
+            if (EchoTraceAuth.isAuthenticated() && location.hash === '#dashboard') loadDashboardData();
+        }
         if (EchoTraceAuth.isAuthenticated()) startNotificationPolling();
         else { notificationItems = []; updateNotificationBadge(0); }
 
@@ -878,6 +882,16 @@ const submitPassword = async (e) => {
 // --- USER DASHBOARD ACTIONS ---
 
 let allScans = [];
+let dashboardHistoryOwner = null;
+
+function clearDashboardHistory() {
+    dashboardRequestSequence++;
+    dashboardHistoryOwner = null;
+    allScans = [];
+    selectedHistoryScanIds.clear();
+    document.getElementById('history-table-body')?.replaceChildren();
+    document.getElementById('history-mobile-cards')?.replaceChildren();
+}
 const selectedHistoryScanIds = new Set();
 let historyDeleteRequest = null;
 let historyDeleteInProgress = false;
@@ -1006,6 +1020,12 @@ const loadDashboardData = async () => {
     }
     if (!EchoTraceAuth.isAuthenticated()) return;
 
+    const historyOwner = EchoTraceAuth.getUser()?.id;
+    if (historyOwner == null) return;
+    if (dashboardHistoryOwner !== historyOwner) {
+        clearDashboardHistory();
+        dashboardHistoryOwner = historyOwner;
+    }
     const requestId = ++dashboardRequestSequence;
 
     // Show loading state if no scans are rendered yet
@@ -1040,7 +1060,7 @@ const loadDashboardData = async () => {
         let lastError = null;
         const maxAttempts = 3;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            if (requestId !== dashboardRequestSequence) return;
+            if (requestId !== dashboardRequestSequence || historyOwner !== EchoTraceAuth.getUser()?.id) return;
             try {
                 data = await EchoTraceAPI.get('scan/history');
                 if (data && data.success) {
@@ -1061,7 +1081,7 @@ const loadDashboardData = async () => {
             }
         }
 
-        if (requestId !== dashboardRequestSequence) return;
+        if (requestId !== dashboardRequestSequence || historyOwner !== EchoTraceAuth.getUser()?.id) return;
 
         if (!data || !data.success) {
             throw lastError || new Error('Failed to load scan history.');
@@ -1148,7 +1168,7 @@ const loadDashboardData = async () => {
             console.warn('[EchoTrace] Dashboard chart render warning (non-fatal):', chartErr);
         }
     } catch (e) {
-        if (requestId !== dashboardRequestSequence) return;
+        if (requestId !== dashboardRequestSequence || historyOwner !== EchoTraceAuth.getUser()?.id) return;
         console.error('[EchoTrace] Dashboard history load error:', e);
         if (allScans && allScans.length > 0) {
             // Keep valid existing data visible during background refresh failures
@@ -1202,6 +1222,11 @@ const populateHistoryTable = (scans) => {
         const safeScanId = String(scanId);
         const safePlatform = escapeHtml(s.platform || 'unknown');
         const safeProductTitle = escapeHtml(s.product_title || 'Untitled product');
+        const scanStatus = s.scan_status === 'completed' ? 'Completed' : '';
+        const fakeCount = Math.max(0, Number(s.fake_count) || 0);
+        const genuineCount = Math.max(0, Number(s.genuine_count) || 0);
+        const uncertainCount = Math.max(0, Number(s.uncertain_count) || 0);
+        const reviewsAnalyzed = fakeCount + genuineCount + uncertainCount;
         // Desktop table row
         const tr = document.createElement('tr');
         tr.className = "hover:bg-glassBorder/10 transition-colors";
@@ -1215,15 +1240,15 @@ const populateHistoryTable = (scans) => {
         const trustClass = trustPct >= 80 ? 'text-emerald-400' : (trustPct >= 50 ? 'text-amber-400' : 'text-rose-400');
 
         const date = new Date(s.scan_date).toLocaleDateString(undefined, {
-            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+            year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
         });
 
         tr.innerHTML = `
             <td class="p-3.5 sm:p-4 whitespace-nowrap"><input type="checkbox" aria-label="Select audit record" data-history-scan-id="${safeScanId}" ${selectedHistoryScanIds.has(safeScanId) ? 'checked' : ''} onchange="toggleHistoryScanSelection('${safeScanId}', this.checked)" class="accent-emeraldGreen"></td>
             <td class="p-3.5 sm:p-4 whitespace-nowrap">${platformBadge}</td>
-            <td class="p-3.5 sm:p-4 font-semibold text-white max-w-[220px] sm:max-w-xs truncate" title="${safeProductTitle}">${safeProductTitle}</td>
+            <td class="p-3.5 sm:p-4 font-semibold text-white max-w-[220px] sm:max-w-xs truncate" title="${safeProductTitle}">${safeProductTitle}${scanStatus ? `<span class="block text-xs text-gray-300 font-normal">${scanStatus}</span>` : ''}</td>
             <td class="p-3.5 sm:p-4 font-bold whitespace-nowrap ${trustClass}">${trustPct.toFixed(2)}%</td>
-            <td class="p-3.5 sm:p-4 text-rose-400 whitespace-nowrap">${s.fake_count || 0} / ${parseInt(s.fake_count || 0) + parseInt(s.genuine_count || 0) + parseInt(s.uncertain_count || 0)}</td>
+            <td class="p-3.5 sm:p-4 text-gray-200 whitespace-nowrap">${reviewsAnalyzed}</td>
             <td class="p-3.5 sm:p-4 text-gray-400 text-xs whitespace-nowrap">${date}</td>
             <td class="p-3.5 sm:p-4 text-center whitespace-nowrap">
                 <div class="flex items-center justify-center gap-2">
@@ -1247,6 +1272,7 @@ const populateHistoryTable = (scans) => {
                         <span class="text-xs text-gray-400">${date}</span>
                     </div>
                     <h4 class="font-semibold text-white text-sm leading-tight line-clamp-2">${safeProductTitle}</h4>
+                    <p class="text-xs text-gray-300 mt-1">${reviewsAnalyzed} analyzed${scanStatus ? ` &middot; ${scanStatus}` : ''}</p>
                 </div>
                 <div class="text-right flex-shrink-0">
                     <div class="text-xl font-bold ${trustClass}">${trustPct.toFixed(0)}%</div>
@@ -1257,17 +1283,17 @@ const populateHistoryTable = (scans) => {
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                     <div>
-                        <span class="text-rose-400 font-semibold">${s.fake_count || 0}</span>
+                        <span class="text-rose-400 font-semibold">${fakeCount}</span>
                         <span class="text-gray-500">fake</span>
                     </div>
                     <div class="w-px h-3 bg-glassBorder"></div>
                     <div>
-                        <span class="text-emerald-400 font-semibold">${s.genuine_count || 0}</span>
+                        <span class="text-emerald-400 font-semibold">${genuineCount}</span>
                         <span class="text-gray-500">genuine</span>
                     </div>
                     <div class="w-px h-3 bg-glassBorder"></div>
                     <div>
-                        <span class="text-amber-400 font-semibold">${s.uncertain_count || 0}</span>
+                        <span class="text-amber-400 font-semibold">${uncertainCount}</span>
                         <span class="text-gray-500">uncertain</span>
                     </div>
                 </div>

@@ -83,11 +83,13 @@ class ScanHistory {
 
     public function getUserHistory($user_id) {
         $query = "SELECT sh.id, sh.trust_score, sh.fake_count, sh.genuine_count, sh.uncertain_count, sh.risk_level, sh.scan_date,
+                         CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.scan_history_id = sh.id)
+                              THEN 'completed' ELSE NULL END AS scan_status,
                          p.title as product_title, p.platform, p.image_url, p.url as product_url 
                   FROM scan_history sh 
                   JOIN products p ON sh.product_id = p.id 
                   WHERE sh.user_id = :user_id
-                  ORDER BY sh.scan_date DESC"; 
+                  ORDER BY sh.scan_date DESC, sh.id DESC";
         $stmt = $this->conn->prepare($query);
         $stmt->bindParam(':user_id', $user_id, PDO::PARAM_INT);
         $stmt->execute();

@@ -19,7 +19,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
     <!-- Locally compiled Tailwind CSS, followed by EchoTrace overrides. -->
     <link rel="stylesheet" href="css/tailwind.css?v=20261101-resp">
-    <link rel="stylesheet" href="css/style.css?v=20261101-resp">
+    <link rel="stylesheet" href="css/style.css?v=rc8">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- Lucide Icons -->
@@ -888,37 +888,13 @@
                 </div>
             </div>
 
-            <!-- Charts & Analytics Section -->
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <!-- Line Chart -->
-                <div class="lg:col-span-2 glass-panel p-6 rounded-2xl border border-glassBorder flex flex-col justify-between">
-                    <div class="flex items-center justify-between mb-4">
-                        <h3 class="text-md font-semibold text-white">Trust Score Trends</h3>
-                        <span class="text-xs text-gray-400">Latest 7 Audits</span>
-                    </div>
-                    <div class="h-60 relative w-full">
-                        <canvas id="dashboardScanChart"></canvas>
-                    </div>
-                </div>
-                <!-- Platform Breakdown Pie -->
-                <div class="glass-panel p-6 rounded-2xl border border-glassBorder flex flex-col justify-between">
-                    <div class="flex items-center justify-between mb-4">
-                        <h3 class="text-md font-semibold text-white">Platform Distribution</h3>
-                        <span class="text-xs text-gray-400">Scans by website</span>
-                    </div>
-                    <div class="h-60 relative w-full">
-                        <canvas id="dashboardPlatformChart"></canvas>
-                    </div>
-                </div>
-            </div>
-
             <!-- Scan History List -->
             <div id="recent-audit-history-section" class="glass-panel rounded-2xl border border-glassBorder overflow-hidden shadow-2xl min-w-0">
                 <div class="p-4 sm:p-5 border-b border-glassBorder space-y-4">
                     <!-- Summary Cards at Top of Recent Audit History -->
                     <div class="flex items-center gap-2">
                         <i data-lucide="history" class="w-4 h-4 text-emeraldGreen"></i>
-                        <h3 class="text-md font-semibold text-white">Recent Audit History</h3>
+                        <h3 class="text-md font-semibold text-white">Recent Scans</h3>
                     </div>
 
                     <div id="recent-history-summary-cards" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -982,7 +958,7 @@
                                 <th class="p-3.5 sm:p-4">Platform</th>
                                 <th class="p-3.5 sm:p-4 min-w-[190px]">Product Name</th>
                                 <th class="p-3.5 sm:p-4">Trust Score</th>
-                                <th class="p-3.5 sm:p-4">Spam Detected</th>
+                                <th class="p-3.5 sm:p-4">Reviews Analyzed</th>
                                 <th class="p-3.5 sm:p-4">Date Scanned</th>
                                 <th class="p-3.5 sm:p-4 text-center min-w-[168px]">Action</th>
                             </tr>
@@ -1000,6 +976,30 @@
                 <!-- Legacy mobile cards container preserved hidden so existing DOM lookups stay intact -->
                 <div id="history-mobile-cards" class="hidden" aria-hidden="true"></div>
             </div>
+            <!-- Charts & Analytics Section -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- Line Chart -->
+                <div class="lg:col-span-2 glass-panel p-6 rounded-2xl border border-glassBorder flex flex-col justify-between">
+                    <div class="flex items-center justify-between mb-4">
+                        <h3 class="text-md font-semibold text-white">Trust Score Trends</h3>
+                        <span class="text-xs text-gray-400">Latest 7 Audits</span>
+                    </div>
+                    <div class="h-60 relative w-full">
+                        <canvas id="dashboardScanChart"></canvas>
+                    </div>
+                </div>
+                <!-- Platform Breakdown Pie -->
+                <div class="glass-panel p-6 rounded-2xl border border-glassBorder flex flex-col justify-between">
+                    <div class="flex items-center justify-between mb-4">
+                        <h3 class="text-md font-semibold text-white">Platform Distribution</h3>
+                        <span class="text-xs text-gray-400">Scans by website</span>
+                    </div>
+                    <div class="h-60 relative w-full">
+                        <canvas id="dashboardPlatformChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
         </section>
 
 
@@ -2983,7 +2983,7 @@
     <script src="js/auth.js?v=20261101-resp" defer></script>
     <script src="js/charts.js?v=20261101-resp" defer></script>
     <script src="js/review-parser.js?v=20261124" defer></script>
-    <script src="js/app.js?v=20261101-resp" defer></script>
+    <script src="js/app.js?v=rc8" defer></script>
     
     <!-- PWA Service Worker Registration -->
     <script>
