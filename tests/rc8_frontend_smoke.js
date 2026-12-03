@@ -46,6 +46,24 @@ async function main() {
       }
       console.log(`${viewport.width}px landing readability and scan history render passed.`);
     }
+    const historyStates = await page.evaluate(async () => {
+      EchoTraceAuth.ready = async () => {};
+      EchoTraceAuth.isAuthenticated = () => true;
+      EchoTraceAuth.getUser = () => ({ id: 10, username: 'fixture' });
+      EchoTraceAPI.get = async () => { throw new Error('fixture network failure'); };
+      await loadDashboardData();
+      const table = document.getElementById('history-table-body');
+      const mobile = document.getElementById('history-mobile-cards');
+      const error = [table.textContent, mobile.textContent];
+      const retry = table.querySelector('button').textContent;
+      EchoTraceAPI.get = async () => ({ success: true, history: [] });
+      await loadDashboardData();
+      return { error, retry, empty: [table.textContent, mobile.textContent] };
+    });
+    historyStates.error.forEach(text => assert.match(text, /Unable to load scan history/));
+    historyStates.empty.forEach(text => assert.match(text, /No audit history yet/));
+    assert.equal(historyStates.retry, 'Retry');
+    console.log('Scan history error, retry action and empty state passed.');
   } finally {
     await browser.close();
   }

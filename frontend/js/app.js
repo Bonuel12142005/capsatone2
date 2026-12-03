@@ -5475,11 +5475,20 @@ const triggerRetraining = async () => {
         let finalRes = res;
         if (res.success && res.job?.job_id) {
             let job = res.job;
+            const jobId = job.job_id;
+            // Allow the server's maximum 60-minute job runtime plus delivery time.
+            const pollingDeadline = Date.now() + 61 * 60 * 1000;
             while (['Queued', 'Running', 'Evaluating'].includes(job.status)) {
+                if (Date.now() >= pollingDeadline) {
+                    throw new Error('Training status polling timed out. Check the job before starting another.');
+                }
                 msgEl.textContent = `Training job ${job.job_id} — ${job.status}.`;
                 await new Promise(resolve => setTimeout(resolve, 2000));
-                const statusRes = await EchoTraceAPI.get(`admin/ai/retrain/status&job_id=${encodeURIComponent(job.job_id)}`);
+                const statusRes = await EchoTraceAPI.get(`admin/ai/retrain/status&job_id=${encodeURIComponent(jobId)}`);
                 job = statusRes.job || job;
+            }
+            if (job.status === 'Interrupted') {
+                throw new Error(job.error || 'Candidate retraining was interrupted.');
             }
             finalRes = { success: job.status === 'Completed', message: job.status === 'Completed' ? 'Candidate model trained and validated. It was not activated.' : (job.error || 'Candidate retraining failed.'), metrics: job.metrics || {}, error: job.error };
         }

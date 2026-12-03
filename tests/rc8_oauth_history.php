@@ -22,10 +22,10 @@ putenv('GOOGLE_EXTENSION_WEB_FLOW_ENABLED=1');
 putenv('GOOGLE_CLIENT_ID=1234-fixture.apps.googleusercontent.com');
 putenv('GOOGLE_CLIENT_SECRET=local-test-fixture');
 putenv('ECHOTRACE_GOOGLE_OAUTH_ENCRYPTION_KEY=' . base64_encode(random_bytes(32)));
-putenv('ECHOTRACE_GOOGLE_EXTENSION_OAUTH_ORIGIN=https://echotrace.website');
-$origin = ['HTTP_ORIGIN' => 'https://echotrace.site'];
-check($service->start([], $origin)['error_code'] === 'google_extension_origin_mismatch', 'Reject origin mismatch');
 putenv('ECHOTRACE_GOOGLE_EXTENSION_OAUTH_ORIGIN=https://echotrace.site');
+$origin = ['HTTP_ORIGIN' => 'https://echotrace.website'];
+check($service->start([], $origin)['error_code'] === 'google_extension_origin_mismatch', 'Reject origin mismatch');
+putenv('ECHOTRACE_GOOGLE_EXTENSION_OAUTH_ORIGIN=https://echotrace.website');
 $binding = null;
 GoogleExtensionWebOAuthService::setCookieWriterForTests(static function ($name, $value, $options) use (&$binding) {
     check($options['secure'] && $options['httponly'] && $options['samesite'] === 'None', 'Secure form_post binding');
@@ -35,7 +35,7 @@ $data = ['flow_id' => str_repeat('A', 43), 'proof_hash' => str_repeat('B', 43), 
 $start = $service->start($data, $origin);
 check($start['success'] ?? false, 'Valid start');
 parse_str(parse_url($start['authorization_url'], PHP_URL_QUERY), $params);
-check($params['redirect_uri'] === 'https://echotrace.site/backend/api/index.php?route=auth/google-extension-callback', 'Exact callback URI');
+check($params['redirect_uri'] === 'https://echotrace.website/backend/api/index.php?route=auth/google-extension-callback', 'Exact callback URI');
 check($params['response_mode'] === 'form_post' && $params['code_challenge_method'] === 'S256', 'Authorization flow');
 check(strlen($params['code_challenge']) === 43, 'PKCE challenge length');
 $row = $db->query('SELECT * FROM google_extension_oauth_transactions')->fetch(PDO::FETCH_ASSOC);
@@ -61,4 +61,26 @@ check(array_column($first, 'id') === [3, 1] && array_column($second, 'id') === [
 check($first[0]['scan_status'] === null && $first[1]['scan_status'] === 'completed', 'Status for existing and missing reports');
 check($history->getReportByScanId(2, 10) === false && $history->getReportByScanId(1, 10) !== false, 'Report owner scope');
 check($history->getUserHistory(30) === [], 'Empty history');
+$path = tempnam(sys_get_temp_dir(), 'echotrace-history-');
+check($path !== false, 'Create local persistence fixture');
+try {
+    $disk = new PDO('sqlite:' . $path);
+    $disk->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, platform TEXT, image_url TEXT, url TEXT);
+        CREATE TABLE scan_history (id INTEGER PRIMARY KEY, user_id INTEGER, product_id INTEGER, trust_score REAL,
+            fake_count INTEGER, genuine_count INTEGER, uncertain_count INTEGER, risk_level TEXT,
+            request_id TEXT, duration_ms INTEGER, review_source TEXT, scan_metadata TEXT, scan_date TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE reports (scan_history_id INTEGER);
+        INSERT INTO products (id, title, platform) VALUES (1, 'Persistent fixture', 'shopee');");
+    $scanId = (new ScanHistory($disk))->createScan(10, 1, 75, 1, 2, 1);
+    check($scanId !== false, 'Write scan through model');
+    $disk = null;
+
+    $disk = new PDO('sqlite:' . $path);
+    $reopened = new ScanHistory($disk);
+    check(array_column($reopened->getUserHistory(10), 'id') === [(int)$scanId], 'Scan survives reopening the database');
+    check($reopened->getUserHistory(20) === [], 'Second user cannot see the persisted scan');
+} finally {
+    unset($reopened, $disk);
+    unlink($path);
+}
 echo "RC v8 OAuth start, callback binding, and scan/report ownership passed.\n";
