@@ -57,6 +57,7 @@
         return;
     }
 
+    let startFailure = 'Google sign-in could not be started. Close this tab and try again from the EchoTrace extension.';
     fetch(`${API}?route=auth/google-extension-start`, {
         method: 'POST',
         credentials: 'same-origin',
@@ -64,7 +65,16 @@
         body: JSON.stringify({ flow_id: flowId, proof_hash: proofHash, extension_id: extensionId })
     }).then(async (response) => {
         const payload = await response.json().catch(() => null);
-        if (!response.ok || !payload?.success || typeof payload.authorization_url !== 'string') throw new Error('start_failed');
+        if (!response.ok || !payload?.success || typeof payload.authorization_url !== 'string') {
+            if (response.status === 429) {
+                startFailure = 'Too many Google sign-in attempts. Wait a minute, then try again from the extension.';
+            } else if (payload?.error_code === 'google_extension_origin_mismatch') {
+                startFailure = 'This site is not configured for extension Google sign-in. Use the official EchoTrace extension and site.';
+            } else if (response.status === 503) {
+                startFailure = 'Google sign-in is temporarily unavailable. Try again later or sign in with your EchoTrace account.';
+            }
+            throw new Error('start_failed');
+        }
         const authUrl = new URL(payload.authorization_url);
         if (authUrl.origin !== 'https://accounts.google.com'
             || authUrl.pathname !== '/o/oauth2/v2/auth'
@@ -75,7 +85,7 @@
         location.replace(authUrl.href);
     }).catch(() => {
         notifyExtensionTerminal(extensionId, flowId);
-        fail('Google sign-in could not be started. Close this tab and try again from the EchoTrace extension.');
+        fail(startFailure);
     });
 
     function sendToExtension(id, message) {

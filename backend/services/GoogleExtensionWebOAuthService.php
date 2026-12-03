@@ -73,10 +73,16 @@ final class GoogleExtensionWebOAuthService
 
     public function start(array $data, array $server): array
     {
-        if (!self::enabled()) return self::error('Google extension web sign-in is not enabled.', 503);
+        if (!self::enabled()) {
+            return self::error('Google extension web sign-in is unavailable.', 503)
+                + ['error_code' => 'google_extension_unavailable'];
+        }
         $origin = self::configuredOrigin();
         $callbackUri = self::callbackUri();
-        if ($origin === false || $callbackUri === false || ($server['HTTP_ORIGIN'] ?? '') !== $origin) return self::error('Invalid sign-in origin.', 403);
+        if ($origin === false || $callbackUri === false || ($server['HTTP_ORIGIN'] ?? '') !== $origin) {
+            return self::error('Invalid sign-in origin.', 403)
+                + ['error_code' => 'google_extension_origin_mismatch'];
+        }
 
         $flowId = (string)($data['flow_id'] ?? '');
         $proofHash = (string)($data['proof_hash'] ?? '');

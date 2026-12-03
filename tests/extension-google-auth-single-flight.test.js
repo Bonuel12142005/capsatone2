@@ -3,159 +3,169 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createHash, webcrypto } = require('node:crypto');
 
 const extensionRoot = path.join(__dirname, '..', 'chrome_extension');
 const workerSource = fs.readFileSync(path.join(extensionRoot, 'scripts', 'background.js'), 'utf8');
 const popupSource = fs.readFileSync(path.join(extensionRoot, 'popup', 'popup.js'), 'utf8');
+const origin = 'https://echotrace.site';
+const extensionId = 'a'.repeat(32);
+const pendingKey = 'pending_google_web_auth';
 
 function makeWorker() {
   let onMessage;
-  const callbacks = [];
-  const launches = [];
-  let throwNextLaunch = false;
-  const extensionId = 'fixture-extension-id';
-  const redirectUri = `https://${extensionId}.chromiumapp.org/`;
+  let onMessageExternal;
+  let tabId = 0;
+  let failNextTab = false;
+  const stored = {};
+  const opened = [];
+  const removed = [];
   const chrome = {
     runtime: {
       id: extensionId,
-      lastError: null,
-      getURL: (resource) => `chrome-extension://${extensionId}/${resource}`,
-      onMessage: { addListener: (listener) => { onMessage = listener; } },
-      onMessageExternal: { addListener: () => {} },
+      getURL: resource => `chrome-extension://${extensionId}/${resource}`,
+      onMessage: { addListener: listener => { onMessage = listener; } },
+      onMessageExternal: { addListener: listener => { onMessageExternal = listener; } },
     },
-    identity: {
-      getRedirectURL: () => redirectUri,
-      launchWebAuthFlow: (details, callback) => {
-        launches.push(details);
-        if (throwNextLaunch) {
-          throwNextLaunch = false;
-          throw new Error('synthetic API start failure');
-        }
-        callbacks.push(callback);
+    storage: {
+      session: {
+        get: async key => ({ [key]: structuredClone(stored[key]) }),
+        set: async values => Object.assign(stored, structuredClone(values)),
+        remove: async key => { delete stored[key]; },
       },
+    },
+    tabs: {
+      create: async () => {
+        if (failNextTab) {
+          failNextTab = false;
+          throw new Error('test tab failure');
+        }
+        return { id: ++tabId };
+      },
+      update: async (id, { url }) => { opened.push({ id, url }); },
+      remove: async id => { removed.push(id); },
+      onRemoved: { addListener: () => {} },
     },
   };
   const sandbox = {
-    chrome,
-    URL,
-    console: { log() {}, warn() {}, error() {} },
+    chrome, URL, URLSearchParams, TextEncoder, btoa, crypto: webcrypto,
     importScripts() {
       sandbox.EchoTraceConfig = {
-        API_URL: 'https://api.fixture.invalid/backend/api/index.php',
-        FRONTEND_URL: 'https://echotrace.fixture.invalid/',
+        API_URL: `${origin}/backend/api/index.php`,
+        FRONTEND_URL: `${origin}/`,
+        OAUTH_ORIGIN: origin,
       };
     },
   };
   vm.runInNewContext(workerSource, sandbox, { filename: 'background.js' });
 
-  const authUrl = (state = 'A'.repeat(32)) => {
-    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    url.searchParams.set('client_id', 'fixture-client.apps.googleusercontent.com');
-    url.searchParams.set('response_type', 'code');
-    url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('state', state);
-    url.searchParams.set('code_challenge', 'B'.repeat(43));
-    url.searchParams.set('code_challenge_method', 'S256');
-    return url.toString();
-  };
-
-  let nextDocumentId = 1;
-  function dispatch(url = authUrl(), senderUrl = chrome.runtime.getURL('popup/popup.html')) {
-    let responded = false;
-    let resolveResponse;
-    const response = new Promise((resolve) => { resolveResponse = resolve; });
-    const keepChannelOpen = onMessage(
-      { action: 'GOOGLE_AUTH_LAUNCH', auth_url: url },
-      { id: extensionId, url: senderUrl, documentId: `popup-${nextDocumentId++}` },
-      (value) => { responded = true; resolveResponse(value); },
-    );
-    if (keepChannelOpen !== true && !responded) resolveResponse(undefined);
-    return response;
-  }
-
   return {
-    chrome,
-    callbacks,
-    launches,
-    dispatch,
-    authUrl,
-    failNextLaunch() { throwNextLaunch = true; },
+    opened, removed, stored,
+    start(url = chrome.runtime.getURL('popup/popup.html')) {
+      return new Promise(resolve => {
+        onMessage({ action: 'GOOGLE_WEB_AUTH_START' }, { id: extensionId, url }, resolve);
+      });
+    },
+    terminal(sender, flowId) {
+      return new Promise(resolve => {
+        onMessageExternal({ action: 'GOOGLE_OAUTH_TERMINAL', flow_id: flowId }, sender, resolve);
+      });
+    },
+    failNextLaunch() { failNextTab = true; },
   };
 }
 
-test('service worker prevents overlap across popup close/reopen and releases after cancellation', async () => {
+test('popup delegates to the web-flow worker and sends only proof hash to the bridge', async () => {
+  assert.match(popupSource, /action:\s*['"]GOOGLE_WEB_AUTH_START['"]/);
   const worker = makeWorker();
-  const firstPopupRequest = worker.dispatch();
-  assert.equal(worker.launches.length, 1);
-
-  // A new popup document arrives while Chrome's original identity flow is pending.
-  const reopenedPopupResponse = await worker.dispatch();
-  assert.equal(reopenedPopupResponse.success, false);
-  assert.equal(reopenedPopupResponse.error_code, 'AUTH_FLOW_IN_PROGRESS');
-  assert.equal(worker.launches.length, 1, 'only one Chrome flow may be launched');
-
-  worker.chrome.runtime.lastError = { message: 'synthetic cancellation text' };
-  worker.callbacks[0](undefined);
-  worker.chrome.runtime.lastError = null;
-  const cancelled = await firstPopupRequest;
-  assert.equal(cancelled.error_code, 'AUTH_FLOW_CANCELLED');
-
-  const retryRequest = worker.dispatch();
-  assert.equal(worker.launches.length, 2, 'a cancelled flow releases the worker lock');
-  worker.callbacks[1]('https://fixture-extension-id.chromiumapp.org/?code=synthetic-code&state=' + 'A'.repeat(32));
-  const completed = await retryRequest;
-  assert.equal(completed.success, true);
-  assert.match(completed.redirect_url, /synthetic-code/);
-  assert.equal(worker.launches.length, 2);
+  const [first, second] = await Promise.all([worker.start(), worker.start()]);
+  assert.equal(first.success, true);
+  assert.equal(second.error_code, 'AUTH_FLOW_IN_PROGRESS');
+  assert.equal((await worker.start()).error_code, 'AUTH_FLOW_IN_PROGRESS');
+  const url = new URL(worker.opened[0].url);
+  assert.equal(url.origin + url.pathname, `${origin}/google-extension-auth.html`);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  assert.equal(fragment.get('extension_id'), extensionId);
+  assert.equal(fragment.get('status'), 'start');
+  assert.match(fragment.get('flow_id'), /^[A-Za-z0-9_-]{43}$/);
+  const proof = worker.stored[pendingKey].proof;
+  assert.equal(fragment.get('proof_hash'), createHash('sha256').update(proof).digest('base64url'));
+  assert.equal(url.href.includes(proof), false);
 });
 
-test('synchronous Chrome API failure releases the lock for a later retry', async () => {
+test('an expired tab can be retried without a worker restart or terminal message', async () => {
   const worker = makeWorker();
+  assert.equal((await worker.start()).success, true);
+  worker.stored[pendingKey].expiresAt = Date.now() - 1;
+  assert.equal((await worker.start()).success, true);
+  assert.deepEqual(worker.removed, [worker.opened[0].id]);
+  assert.equal(worker.opened.length, 2);
+});
+
+test('failed launches clear pending state and a non-popup sender cannot start a flow', async () => {
+  const worker = makeWorker();
+  assert.equal((await worker.start('https://echotrace.site/')).error_code, 'AUTH_FLOW_FORBIDDEN');
   worker.failNextLaunch();
-  const failed = await worker.dispatch();
-  assert.equal(failed.success, false);
-  assert.equal(failed.error_code, 'AUTH_FLOW_START_FAILED');
-
-  const retryRequest = worker.dispatch();
-  assert.equal(worker.launches.length, 2);
-  worker.callbacks[0](undefined);
-  worker.chrome.runtime.lastError = null;
-  const cancelled = await retryRequest;
-  assert.equal(cancelled.error_code, 'AUTH_FLOW_CANCELLED');
+  assert.equal((await worker.start()).error_code, 'AUTH_FLOW_START_FAILED');
+  assert.equal(worker.stored[pendingKey], undefined);
+  assert.equal((await worker.start()).success, true);
 });
 
-test('invalid launch requests and non-popup senders never reach Chrome identity', async () => {
+test('terminal messages must match the configured bridge origin, pending tab and flow', async () => {
   const worker = makeWorker();
-  const invalidUrl = await worker.dispatch('https://attacker.invalid/');
-  assert.equal(invalidUrl.error_code, 'AUTH_REQUEST_INVALID');
-  const invalidSender = await worker.dispatch(worker.authUrl(), 'https://shop.example/product');
-  assert.equal(invalidSender.error_code, 'AUTH_FLOW_FORBIDDEN');
-  assert.equal(worker.launches.length, 0);
+  assert.equal((await worker.start()).success, true);
+  const { tabId, flowId } = worker.stored[pendingKey];
+  const sender = { url: `${origin}/google-extension-auth.html`, tab: { id: tabId } };
+  assert.equal((await worker.terminal({ ...sender, url: 'https://other.example/google-extension-auth.html' }, flowId)).success, false);
+  assert.equal((await worker.terminal({ ...sender, tab: { id: tabId + 1 } }, flowId)).success, false);
+  assert.equal((await worker.terminal(sender, 'x'.repeat(43))).success, false);
+  assert.equal((await worker.terminal(sender, flowId)).success, true);
+  assert.equal((await worker.start()).success, true);
 });
 
-test('accepts the complete state alphabet generated by the popup', async () => {
-  const worker = makeWorker();
-  const request = worker.dispatch(worker.authUrl('A._~-'.repeat(6) + 'AA'));
-  assert.equal(worker.launches.length, 1, 'valid generated state must reach Chrome identity');
-
-  worker.chrome.runtime.lastError = { message: 'synthetic cancellation text' };
-  worker.callbacks[0](undefined);
-  worker.chrome.runtime.lastError = null;
-  const result = await request;
-  assert.equal(result.error_code, 'AUTH_FLOW_CANCELLED');
-});
-
-test('continues to reject malformed OAuth state values', async () => {
-  const worker = makeWorker();
-  const response = await worker.dispatch(worker.authUrl('bad state with spaces'));
-  assert.equal(response.error_code, 'AUTH_REQUEST_INVALID');
-  assert.equal(worker.launches.length, 0);
-});
-
-test('popup delegates launch to the worker and retains PKCE exchange', () => {
-  assert.equal((workerSource.match(/launchWebAuthFlow\s*\(/g) || []).length, 1);
-  assert.equal((popupSource.match(/launchWebAuthFlow\s*\(/g) || []).length, 0);
-  assert.match(popupSource, /action:\s*'GOOGLE_AUTH_LAUNCH'/);
-  assert.match(popupSource, /code_verifier:\s*codeVerifier/);
-  assert.doesNotMatch(popupSource, /GOOGLE_AUTH_FLOW_TIMEOUT_MS/);
+test('bridge surfaces a start-origin mismatch and follows only the configured Google authorization URL', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'frontend/js/google-extension-auth.js'), 'utf8');
+  const callback = `${origin}/backend/api/index.php?route=auth/google-extension-callback`;
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.search = new URLSearchParams({
+    redirect_uri: callback,
+    response_type: 'code',
+    response_mode: 'form_post',
+    code_challenge_method: 'S256',
+  }).toString();
+  async function open(response) {
+    const status = {};
+    const sent = [];
+    const navigations = [];
+    vm.runInNewContext(source, {
+      URL, URLSearchParams,
+      location: {
+        origin, pathname: '/google-extension-auth.html', search: '',
+        hash: `#status=start&flow_id=${'A'.repeat(43)}&extension_id=${extensionId}&proof_hash=${'B'.repeat(43)}`,
+        replace: value => navigations.push(value),
+      },
+      history: { replaceState() {} },
+      document: { getElementById: () => status },
+      chrome: { runtime: { sendMessage(id, data, done) { sent.push({ id, data }); done({ success: true }); } } },
+      fetch: async (url, init) => {
+        assert.equal(url, `${origin}/backend/api/index.php?route=auth/google-extension-start`);
+        assert.equal(init.method, 'POST');
+        return response;
+      },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    return { status, sent, navigations };
+  }
+  const mismatch = await open({
+    ok: false, status: 403,
+    json: async () => ({ success: false, error_code: 'google_extension_origin_mismatch' }),
+  });
+  assert.match(mismatch.status.textContent, /not configured/);
+  assert.equal(mismatch.sent[0].data.action, 'GOOGLE_OAUTH_TERMINAL');
+  const valid = await open({ ok: true, json: async () => ({ success: true, authorization_url: authUrl.href }) });
+  assert.deepEqual(valid.navigations, [authUrl.href]);
+  authUrl.searchParams.set('redirect_uri', 'https://other.example/callback');
+  const invalid = await open({ ok: true, json: async () => ({ success: true, authorization_url: authUrl.href }) });
+  assert.deepEqual(invalid.navigations, []);
+  assert.equal(invalid.sent[0].data.action, 'GOOGLE_OAUTH_TERMINAL');
 });
