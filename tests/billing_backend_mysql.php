@@ -291,9 +291,11 @@ if (!in_array($flag, ['0', '1'], true)) {
     http_response_code(503);
     exit;
 }
+require_once __DIR__ . '/backend/config/env.php';
 putenv('ECHOTRACE_BILLING_ENABLED=' . $flag);
 $_ENV['ECHOTRACE_BILLING_ENABLED'] = $flag;
 $_SERVER['ECHOTRACE_BILLING_ENABLED'] = $flag;
+EchoTraceEnv::set('ECHOTRACE_BILLING_ENABLED', $flag);
 return require __DIR__ . '/router.php';
 PHP
 ) !== false, 'Write disposable billing-control router');
