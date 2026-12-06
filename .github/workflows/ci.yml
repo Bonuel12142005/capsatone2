@@ -60,16 +60,20 @@ jobs:
           "ECHOTRACE_CI_E_TARGET=$createdTarget" | Add-Content -LiteralPath $env:GITHUB_ENV
 
           $tempPath = 'E:\EchoTrace-RC-v8-verification\temp'
+          $npmCachePath = Join-Path $runnerTemp 'EchoTrace-RC-v8-verification\temp\npm-cache'
           New-Item -ItemType Directory -Path $tempPath -Force | Out-Null
+          New-Item -ItemType Directory -Path $npmCachePath -Force | Out-Null
           $env:TEMP = $tempPath
           $env:TMP = $tempPath
           $env:TMPDIR = $tempPath
-          $env:NPM_CONFIG_CACHE = 'E:\EchoTrace-RC-v8-verification\temp\npm-cache'
+          # setup-node saves its cache in a post-job hook, after E: is unmapped.
+          # Use the physical RUNNER_TEMP path for that hook; it is the same isolated storage.
+          $env:NPM_CONFIG_CACHE = $npmCachePath
           @(
               "TEMP=$tempPath",
               "TMP=$tempPath",
               "TMPDIR=$tempPath",
-              'NPM_CONFIG_CACHE=E:\EchoTrace-RC-v8-verification\temp\npm-cache'
+              "NPM_CONFIG_CACHE=$npmCachePath"
           ) | Add-Content -LiteralPath $env:GITHUB_ENV
       - name: Set up Node.js
         uses: actions/setup-node@v4
