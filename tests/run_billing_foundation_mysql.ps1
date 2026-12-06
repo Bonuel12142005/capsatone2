@@ -117,7 +117,8 @@ try {
         $expectedPhysicalData = Join-Path $mappingTarget $relativeData
     }
     $expectedPhysicalData = $expectedPhysicalData.Replace('/', '\').TrimEnd($pathTrimChars)
-    $dataMatches = [string]::Equals($actualData, $expectedPhysicalData, [StringComparison]::OrdinalIgnoreCase)
+    $dataMatches = [string]::Equals($actualData, $expectedData, [StringComparison]::OrdinalIgnoreCase) `
+        -or [string]::Equals($actualData, $expectedPhysicalData, [StringComparison]::OrdinalIgnoreCase)
     if ($target.Count -ne 5 -or -not $dataMatches -or [int]$target[1] -ne $port -or $target[2] -ne '127.0.0.1' -or $target[3] -notmatch '^8\.4\.' -or $target[4] -ne 'NULL') {
         "Isolation probe: actual_datadir=$actualData; expected_datadir=$expectedPhysicalData; port=$($target[1]); bind=$($target[2]); version=$($target[3]); database=$($target[4])"
         throw 'MySQL datadir, port, bind address, version, or default database failed isolation verification.'
