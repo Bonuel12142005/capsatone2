@@ -1,0 +1,238 @@
+name: EchoTrace V8 CI
+
+"on":
+  push:
+    branches:
+      - release/echotrace-rc-v8
+  pull_request:
+    branches:
+      - release/echotrace-rc-v8
+
+permissions:
+  contents: read
+
+concurrency:
+  group: echotrace-v8-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: V8 regression suite
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      ECHOTRACE_BILLING_ENABLED: '0'
+
+    steps:
+      - name: Check out V8 branch
+        uses: actions/checkout@v4
+
+      - name: Refuse checked-in environment files
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath '.env') {
+              throw 'A root .env exists in the checkout; refusing to run CI with it.'
+          }
+          'ECHOTRACE_CI_NO_ENV_AT_START=1' | Add-Content -LiteralPath $env:GITHUB_ENV
+
+      - name: Map isolated test temporary storage
+        shell: pwsh
+        run: |
+          $existingMappings = (& subst) -join "`n"
+          if ($existingMappings -match '(?m)^E:\\: =>') {
+              throw 'E: is already a SUBST mapping; refusing to replace it.'
+          }
+          if (Test-Path -LiteralPath 'E:\') {
+              throw 'E: already exists; refusing to use or replace this drive.'
+          }
+
+          $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          & subst E: $runnerTemp
+          if ($LASTEXITCODE -ne 0) {
+              throw 'Could not create the temporary E: mapping for isolated tests.'
+          }
+          'ECHOTRACE_CI_E_MAPPED=1' | Add-Content -LiteralPath $env:GITHUB_ENV
+
+          $tempPath = 'E:\EchoTrace-RC-v8-verification\temp'
+          New-Item -ItemType Directory -Path $tempPath -Force | Out-Null
+          $env:TEMP = $tempPath
+          $env:TMP = $tempPath
+          $env:TMPDIR = $tempPath
+          $env:NPM_CONFIG_CACHE = 'E:\EchoTrace-RC-v8-verification\temp\npm-cache'
+          @(
+              "TEMP=$tempPath",
+              "TMP=$tempPath",
+              "TMPDIR=$tempPath",
+              'NPM_CONFIG_CACHE=E:\EchoTrace-RC-v8-verification\temp\npm-cache'
+          ) | Add-Content -LiteralPath $env:GITHUB_ENV
+          if ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()) -ne [IO.Path]::GetFullPath($tempPath)) {
+              throw 'The runner temporary directory did not resolve to the isolated E: path.'
+          }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, gd, mbstring, mysqli, pdo_mysql, pdo_sqlite, sqlite3, zip
+          coverage: none
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Set up isolated Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+
+      - name: Export Chrome executable path
+        shell: pwsh
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          if (!(Test-Path -LiteralPath $env:CHROME_PATH -PathType Leaf)) {
+              throw 'The isolated Chrome executable was not found.'
+          }
+          "ECHOTRACE_CHROME_PATH=$env:CHROME_PATH" | Add-Content -LiteralPath $env:GITHUB_ENV
+          "BILLING_BROWSER_CHROME=$env:CHROME_PATH" | Add-Content -LiteralPath $env:GITHUB_ENV
+
+      - name: Install locked Node test dependencies
+        run: npm ci
+
+      - name: Download isolated MySQL 8.4.9 binaries
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mysql-8.4.9-winx64.zip'
+          $extractRoot = Join-Path $env:RUNNER_TEMP 'mysql-8.4.9-extracted'
+          $url = 'https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.9-winx64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $extractRoot -Force
+          $mysqld = Get-ChildItem -LiteralPath $extractRoot -Filter mysqld.exe -File -Recurse |
+              Select-Object -First 1
+          if (!$mysqld) {
+              throw 'The MySQL archive did not contain mysqld.exe.'
+          }
+          $version = (& $mysqld.FullName --no-defaults --version 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch 'Ver 8\.4\.9') {
+              throw 'The downloaded disposable MySQL binary is not version 8.4.9.'
+          }
+          "ECHOTRACE_CI_MYSQL_EXE=$($mysqld.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          Write-Host 'Verified disposable MySQL 8.4.9 binary.'
+
+      - name: Check PHP syntax
+        shell: pwsh
+        run: |
+          $phpFiles = @(git ls-files '*.php')
+          if ($phpFiles.Count -eq 0) { throw 'No tracked PHP files found.' }
+          foreach ($file in $phpFiles) {
+              php -l $file
+              if ($LASTEXITCODE -ne 0) { throw "PHP syntax check failed: $file" }
+          }
+          Write-Host "PHP syntax passed for $($phpFiles.Count) files."
+
+      - name: Check JavaScript syntax
+        shell: pwsh
+        run: |
+          $jsFiles = @(git ls-files '*.js' '*.cjs')
+          if ($jsFiles.Count -eq 0) { throw 'No tracked JavaScript files found.' }
+          foreach ($file in $jsFiles) {
+              node --check $file
+              if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $file" }
+          }
+          Write-Host "JavaScript syntax passed for $($jsFiles.Count) files."
+
+      - name: Check Python syntax without generating bytecode
+        shell: pwsh
+        run: |
+          $scriptPath = 'E:\EchoTrace-RC-v8-verification\temp\echotrace-python-syntax.py'
+          @'
+          import ast
+          from pathlib import Path
+
+          paths = list(Path("python_ai").rglob("*.py")) + list(Path("tests").rglob("*.py"))
+          for path in paths:
+              ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+          if not paths:
+              raise SystemExit("No Python source files found")
+          print(f"Python syntax passed for {len(paths)} files.")
+          '@ | Set-Content -LiteralPath $scriptPath -Encoding utf8
+          python -B $scriptPath
+          if ($LASTEXITCODE -ne 0) { throw 'Python syntax validation failed.' }
+
+      - name: Run Node regression suite
+        run: >-
+          node --test tests/screenshot-ocr-safety.test.js
+          tests/test_paste_reviews_parser.js
+          tests/scan-results-view.test.js
+          tests/extension-google-auth-single-flight.test.js
+          tests/extension_error_retry.test.js
+          tests/extension-utils.test.js
+
+      - name: Run frontend browser smoke test
+        run: node tests/rc8_frontend_smoke.js
+
+      - name: Run PHP security and static regressions
+        shell: pwsh
+        run: |
+          $tests = @(
+              'tests/phase8-security-test.php',
+              'tests/scan_http500_diagnostic_regression.php',
+              'tests/billing_schema_validation_unit.php',
+              'tests/migration_docker_packaging_regression.php',
+              'tests/extension_download_regression.php',
+              'tests/php_extension_packaging_regression.php',
+              'tests/extension_zip_structure_regression.php',
+              'tests/google_auth_claims_regression.php',
+              'tests/google_extension_oauth_alignment_regression.php',
+              'tests/ai_endpoint_configuration_regression.php',
+              'tests/ai_url_helper_regression.php',
+              'tests/otp_email_failure_regression.php',
+              'tests/verified_account_otp_regression.php'
+          )
+          foreach ($test in $tests) {
+              php $test
+              if ($LASTEXITCODE -ne 0) { throw "PHP regression failed: $test" }
+          }
+
+      - name: Run Python Docker-context regression
+        run: python -B tests/python_ai_docker_context_regression.py
+
+      - name: Run isolated MySQL billing suites
+        shell: pwsh
+        run: |
+          foreach ($suite in @('foundation', 'backend', 'ui')) {
+              & .\tests\run_billing_foundation_mysql.ps1 `
+                  -Suite $suite `
+                  -MySqlExecutable $env:ECHOTRACE_CI_MYSQL_EXE
+              if ($LASTEXITCODE -ne 0) { throw "Disposable MySQL suite failed: $suite" }
+          }
+
+      - name: 'Release isolated E: mapping'
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:ECHOTRACE_CI_NO_ENV_AT_START -eq '1' -and (Test-Path -LiteralPath '.env')) {
+              $trackedEnv = @(git ls-files --error-unmatch '.env' 2>$null)
+              if ($trackedEnv.Count -gt 0) {
+                  throw 'A tracked .env appeared during CI; leaving it untouched.'
+              }
+              Remove-Item -LiteralPath '.env' -Force
+          }
+          if ($env:ECHOTRACE_CI_E_MAPPED -eq '1') {
+              $mapping = (& subst) | Where-Object { $_ -match '^E:\\: =>' } | Select-Object -First 1
+              if ($mapping) {
+                  $target = ($mapping -replace '^E:\\: =>\s*', '').TrimEnd('\')
+                  $expected = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+                  if ([string]::Equals($target.TrimEnd('\'), $expected, [StringComparison]::OrdinalIgnoreCase)) {
+                      & subst E: /D
+                  } else {
+                      throw 'E: no longer maps to this job RUNNER_TEMP; leaving it untouched.'
+                  }
+              }
+          }
