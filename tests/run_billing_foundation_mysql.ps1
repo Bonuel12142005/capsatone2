@@ -12,8 +12,8 @@ if (!(Test-Path -LiteralPath $client -PathType Leaf)) {
     throw 'The mysql.exe client beside the approved mysqld.exe is required for isolation preflight.'
 }
 $versionOutput = (& $mysql --no-defaults --version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch 'Ver 8\.4\.9') {
-    throw 'The isolated fixture requires the approved MySQL 8.4.9 server binary.'
+if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch 'Ver 8\.4\.') {
+    throw 'The isolated fixture requires a MySQL 8.4 LTS server binary.'
 }
 $pathTrimChars = [char[]]@([char]92, [char]47)
 $approvedTempRoot = [IO.Path]::GetFullPath('E:\EchoTrace-RC-v8-verification\temp').TrimEnd($pathTrimChars)

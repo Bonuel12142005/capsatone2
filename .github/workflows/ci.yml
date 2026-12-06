@@ -121,25 +121,31 @@ jobs:
       - name: Install locked Node test dependencies
         run: npm ci
 
-      - name: Download isolated MySQL 8.4.9 binaries
+      - name: Locate runner-provided MySQL 8.4 binaries
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'mysql-8.4.9-winx64.zip'
-          $extractRoot = Join-Path $env:RUNNER_TEMP 'mysql-8.4.9-extracted'
-          $url = 'https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.9-winx64.zip'
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          Expand-Archive -LiteralPath $archive -DestinationPath $extractRoot -Force
-          $mysqld = Get-ChildItem -LiteralPath $extractRoot -Filter mysqld.exe -File -Recurse |
-              Select-Object -First 1
+          $candidates = @(
+              (Join-Path $env:ProgramFiles 'MySQL\MySQL Server 8.4\bin\mysqld.exe'),
+              'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe'
+          ) | Select-Object -Unique
+          $mysqld = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
           if (!$mysqld) {
-              throw 'The MySQL archive did not contain mysqld.exe.'
+              $command = Get-Command mysqld.exe -ErrorAction SilentlyContinue
+              if ($command) { $mysqld = $command.Source }
           }
-          $version = (& $mysqld.FullName --no-defaults --version 2>&1 | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch 'Ver 8\.4\.9') {
-              throw 'The downloaded disposable MySQL binary is not version 8.4.9.'
+          if (!$mysqld) {
+              throw 'The Windows runner image does not provide the required MySQL 8.4 server binary.'
           }
-          "ECHOTRACE_CI_MYSQL_EXE=$($mysqld.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
-          Write-Host 'Verified disposable MySQL 8.4.9 binary.'
+          $version = (& $mysqld --no-defaults --version 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch 'Ver 8\.4\.') {
+              throw 'The runner-provided server binary is not in the MySQL 8.4 LTS series.'
+          }
+          $mysqlClient = Join-Path (Split-Path -Parent $mysqld) 'mysql.exe'
+          if (!(Test-Path -LiteralPath $mysqlClient -PathType Leaf)) {
+              throw 'The matching mysql.exe client was not found beside the MySQL server binary.'
+          }
+          "ECHOTRACE_CI_MYSQL_EXE=$mysqld" | Add-Content -LiteralPath $env:GITHUB_ENV
+          Write-Host "Verified runner-provided MySQL 8.4 server: $version"
 
       - name: Check PHP syntax
         shell: pwsh
