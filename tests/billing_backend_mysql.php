@@ -278,6 +278,25 @@ if ($testUi) {
 }
 
 $secret = bin2hex(random_bytes(32));
+$billingFlagFile = $fixture . '/billing-enabled.flag';
+check(file_put_contents($billingFlagFile, '0', LOCK_EX) === 1,
+    'Disposable billing control starts disabled');
+$billingFixtureRouter = $app . '/billing-fixture-router.php';
+check(file_put_contents($billingFixtureRouter, <<<'PHP'
+<?php
+$flagFile = getenv('ECHOTRACE_BILLING_FIXTURE_FLAG_FILE');
+$flag = is_string($flagFile) ? @file_get_contents($flagFile) : false;
+$flag = is_string($flag) ? trim($flag) : '';
+if (!in_array($flag, ['0', '1'], true)) {
+    http_response_code(503);
+    exit;
+}
+putenv('ECHOTRACE_BILLING_ENABLED=' . $flag);
+$_ENV['ECHOTRACE_BILLING_ENABLED'] = $flag;
+$_SERVER['ECHOTRACE_BILLING_ENABLED'] = $flag;
+return require __DIR__ . '/router.php';
+PHP
+) !== false, 'Write disposable billing-control router');
 function echotrace_env(string $name, mixed $default = null): mixed
 {
     if ($name === 'ECHOTRACE_JWT_SECRET') return $GLOBALS['secret'];
@@ -294,11 +313,14 @@ while ($second === $first) $second = freePort();
 $aiPort = freePort();
 while (in_array($aiPort, [$first,$second], true)) $aiPort = freePort();
 $configure = static function (bool $enabled, ?string $proofDirectory = null, string $features = '',
-    string $databaseName = 'billing_fixture_backend') use ($app,$port,$privateDir,$secret,$first,$second,$aiPort): void {
+    string $databaseName = 'billing_fixture_backend') use ($app,$port,$privateDir,$secret,$first,$second,$aiPort,$billingFlagFile): void {
     if (!in_array($databaseName, ['billing_fixture_backend','billing_fixture_scan_policy'], true)) {
         throw new InvalidArgumentException('Unexpected disposable database name.');
     }
-    $switch = $enabled ? "ECHOTRACE_BILLING_ENABLED=1\n" : '';
+    $billingEnabled = $enabled ? '1' : '0';
+    if (file_put_contents($billingFlagFile, $billingEnabled, LOCK_EX) !== 1) {
+        throw new RuntimeException('Could not update disposable billing control.');
+    }
     $proofDirectory ??= $privateDir;
     file_put_contents($app . '/.env', "ECHOTRACE_FORCE_ENV_FILE=1\n"
         . "ECHOTRACE_DB_HOST=127.0.0.1;port=$port\nECHOTRACE_DB_NAME=$databaseName\n"
@@ -306,7 +328,8 @@ $configure = static function (bool $enabled, ?string $proofDirectory = null, str
         . "ECHOTRACE_BILLING_PROOF_DIR=\"$proofDirectory\"\n"
         . "ECHOTRACE_AI_URL=http://127.0.0.1:$aiPort\nECHOTRACE_SERVICE_KEY=$secret\n"
         . "ECHOTRACE_BILLING_PAID_FEATURES=$features\n"
-        . "ECHOTRACE_ALLOWED_ORIGINS=http://127.0.0.1:$first,http://127.0.0.1:$second\n" . $switch);
+        . "ECHOTRACE_ALLOWED_ORIGINS=http://127.0.0.1:$first,http://127.0.0.1:$second\n"
+        . "ECHOTRACE_BILLING_ENABLED=$billingEnabled\n");
 };
 $configure(false);
 $servers = [];
@@ -315,13 +338,14 @@ try {
     foreach ([$first,$second,$aiPort] as $serverPort) {
         $serverRoot = $serverPort === $aiPort ? $fixture : $app;
         $publicRoot = $serverPort === $aiPort ? $fixture : 'frontend';
-        $router = $serverPort === $aiPort ? 'billing_mock_ai.php' : 'router.php';
+        $router = $serverPort === $aiPort ? 'billing_mock_ai.php' : 'billing-fixture-router.php';
         $log = $fixture . "/billing-php-$serverPort.log";
         $process = proc_open([PHP_BINARY, '-d', "sys_temp_dir=$fixture", '-d', 'upload_max_filesize=2M',
             '-d', 'post_max_size=3M', '-S', "127.0.0.1:$serverPort", '-t', $publicRoot, $router],
             [0=>['pipe','r'], 1=>['file',$log,'a'], 2=>['file',$log,'a']], $pipes, $serverRoot,
-            array_merge(getenv(), ['ECHOTRACE_BILLING_ENABLED' => '0', 'ECHOTRACE_BILLING_PAID_FEATURES' => '',
-                'ECHOTRACE_FIXTURE_AI_KEY' => $secret]));
+            array_merge(getenv(), ['ECHOTRACE_BILLING_ENABLED' => '0',
+                'ECHOTRACE_BILLING_FIXTURE_FLAG_FILE' => $billingFlagFile,
+                'ECHOTRACE_BILLING_PAID_FEATURES' => '', 'ECHOTRACE_FIXTURE_AI_KEY' => $secret]));
         check(is_resource($process), 'Start isolated PHP server');
         $servers[] = $process;
         fclose($pipes[0]);
