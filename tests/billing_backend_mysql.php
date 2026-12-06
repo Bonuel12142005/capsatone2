@@ -506,11 +506,19 @@ try {
     $unconfiguredFailureKind = match ($unconfiguredError) {
         'Billing operations are currently disabled.' => 'billing-disabled',
         'Billing is temporarily unavailable.' => 'server-error',
+        'Private payment proof storage is unavailable.' => 'private-proof-store-unavailable',
+        'Payment proofs require a dedicated private directory.' => 'proof-directory-not-private',
         'The plan version or payment method is unavailable.' => 'unconfigured-plan',
         default => 'other-response',
     };
+    $apiLog = @file_get_contents($fixture . "/billing-php-$first.log");
+    $serverErrorClass = '';
+    if (is_string($apiLog) && preg_match_all('/EchoTrace billing request failed \(([A-Za-z0-9_\\\\]+)\)\./', $apiLog, $serverErrors)) {
+        $serverErrorClass = (string)end($serverErrors[1]);
+    }
     check(is_string($unconfiguredBody) && $unconfiguredStatus === 422,
-        'Unconfigured plan unavailable: expected 422, got ' . $unconfiguredStatus . ' (' . $unconfiguredFailureKind . ')');
+        'Unconfigured plan unavailable: expected 422, got ' . $unconfiguredStatus . ' (' . $unconfiguredFailureKind
+            . ($serverErrorClass !== '' ? ', ' . $serverErrorClass : '') . ')');
     $db->exec("UPDATE billing_plans SET is_available=1 WHERE code='basic_pro';
         INSERT INTO billing_plan_versions (id,plan_id,version_no,billing_interval,price_minor,currency,scan_limit,quota_window,entitlements_json,is_available)
             SELECT 1,id,1,'monthly',2337,'PHP',3,'monthly','{}',1 FROM billing_plans WHERE code='basic_pro';
