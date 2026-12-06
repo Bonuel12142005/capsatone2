@@ -132,8 +132,16 @@ $db->exec("INSERT INTO products (id, platform, external_id, title, url) VALUES (
 $legacyTables = ['users','products','reviews','review_analysis','scan_history','reports','notifications',
                  'feedback','ai_logs','settings','login_logs','initial_admin_provisioning'];
 $before = legacyRows($db, $legacyTables);
-$preHashMigration = str_replace("  UNIQUE KEY `uq_bill_proof_sha256` (`sha256`),\n", '', $migration);
-expect($preHashMigration !== $migration, 'Legacy migration fixture omits only the new proof-content index');
+$removedProofIndex = 0;
+$preHashMigration = preg_replace(
+    '/^[\t ]*UNIQUE KEY `uq_bill_proof_sha256` \(`sha256`\),[\t ]*\R/m',
+    '',
+    $migration,
+    1,
+    $removedProofIndex
+);
+expect(is_string($preHashMigration) && $removedProofIndex === 1,
+    'Legacy migration fixture omits only the new proof-content index');
 $db->exec($preHashMigration);
 $db->exec($seed);
 require_once __DIR__ . '/../backend/config/database.php';
