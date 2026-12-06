@@ -516,9 +516,16 @@ try {
     if (is_string($apiLog) && preg_match_all('/EchoTrace billing request failed \(([A-Za-z0-9_\\\\]+)\)\./', $apiLog, $serverErrors)) {
         $serverErrorClass = (string)end($serverErrors[1]);
     }
+    $proofStoreReadiness = implode(',', [
+        'dir=' . (is_dir($privateDir) ? '1' : '0'),
+        'read=' . (is_readable($privateDir) ? '1' : '0'),
+        'write=' . (is_writable($privateDir) ? '1' : '0'),
+        'gd=' . (extension_loaded('gd') ? '1' : '0'),
+        'finfo=' . (class_exists('finfo') ? '1' : '0'),
+    ]);
     check(is_string($unconfiguredBody) && $unconfiguredStatus === 422,
         'Unconfigured plan unavailable: expected 422, got ' . $unconfiguredStatus . ' (' . $unconfiguredFailureKind
-            . ($serverErrorClass !== '' ? ', ' . $serverErrorClass : '') . ')');
+            . ($serverErrorClass !== '' ? ', ' . $serverErrorClass : '') . '; ' . $proofStoreReadiness . ')');
     $db->exec("UPDATE billing_plans SET is_available=1 WHERE code='basic_pro';
         INSERT INTO billing_plan_versions (id,plan_id,version_no,billing_interval,price_minor,currency,scan_limit,quota_window,entitlements_json,is_available)
             SELECT 1,id,1,'monthly',2337,'PHP',3,'monthly','{}',1 FROM billing_plans WHERE code='basic_pro';
