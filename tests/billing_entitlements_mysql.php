@@ -24,7 +24,9 @@ $aiCalls = static function () use ($fixture): int {
 };
 
 http(handle($first, 'scan', null, $scanBody('fixture-anonymous-scan', 'anonymous')), 401, 'Anonymous scan blocked');
-check($statusFor(3)['current']['code'] === 'free' && $quotaFor(3)['limit'] === null, 'Free defaults to existing access');
+check($statusFor(3)['current']['code'] === 'free' && $quotaFor(3)['limit'] === 20
+    && $quotaFor(3)['starts_at'] !== null && $quotaFor(3)['ends_at'] !== null,
+    'Free defaults to an explicit 20-scan calendar-month quota');
 check($statusFor(1)['current']['code'] === 'free', 'Rejected payment grants no access');
 check($statusFor(5)['current']['code'] === 'free', 'Expired term grants no access');
 check($statusFor(2)['current']['code'] === 'basic_pro' && $quotaFor(2)['limit'] === 3
@@ -44,9 +46,47 @@ $configure(false, null, 'rag_qurey');
 http(handle($first, 'rag/query', 3, ['query'=>'fixture']), 503, 'Invalid paid-only policy fails closed');
 $configure(false);
 
-$freeScan = $assertScan(3, 'fixture-unmetered-free', 'Free scan before configured policy', 503);
-check(($freeScan['error_code'] ?? null) === 'scan_quota_unavailable' && $quotaFor(3)['limit'] === null,
-    'Free scan fails closed with a specific error until a quota is configured');
+// Exercise the code fallback with no configured Free catalog version. These users
+// are isolated to this disposable fixture and do not affect later quota cases.
+check($statusFor(14)['current']['code'] === 'free' && $quotaFor(14)['limit'] === 20,
+    'Missing paid-plan configuration resolves to bounded Free quota, never unlimited');
+for ($scanNumber = 1; $scanNumber <= 20; $scanNumber++) {
+    $assertScan(14, sprintf('fixture-free-monthly-%02d', $scanNumber), "Free monthly scan $scanNumber", 200);
+}
+check($quotaFor(14)['used'] === 20 && $quotaFor(14)['remaining'] === 0,
+    'Free monthly quota allows the 20th scan and consumes exactly 20 slots');
+$freeOverLimit = $assertScan(14, 'fixture-free-monthly-21', 'Free scan beyond monthly limit', 429);
+check(($freeOverLimit['error_code'] ?? null) === 'scan_quota_exhausted'
+    && $quotaFor(14)['used'] === 20 && $quotaFor(14)['remaining'] === 0,
+    'Free monthly quota blocks the 21st scan');
+
+$db->prepare('INSERT INTO billing_accounts (user_id) VALUES (?)')->execute([15]);
+$resetAccount = (int)$db->lastInsertId();
+$utc = new DateTimeZone('UTC');
+$currentMonthStart = new DateTimeImmutable('first day of this month 00:00:00', $utc);
+$previousMonthStart = $currentMonthStart->modify('-1 month');
+$insertOldWindow = $db->prepare('INSERT INTO billing_usage_windows
+    (account_id,starts_at,ends_at,scan_limit,used_scans) VALUES (?,?,?,?,20)');
+$insertOldWindow->execute([$resetAccount, $previousMonthStart->format('Y-m-d H:i:s.u'),
+    $currentMonthStart->format('Y-m-d H:i:s.u'), 20]);
+check($quotaFor(15)['limit'] === 20 && $quotaFor(15)['used'] === 0 && $quotaFor(15)['remaining'] === 20,
+    'Calendar-month change starts a fresh Free quota window');
+$assertScan(15, 'fixture-free-month-reset', 'Free scan after calendar reset', 200);
+check($quotaFor(15)['used'] === 1 && $quotaFor(15)['remaining'] === 19,
+    'Scan after monthly reset is counted in the new calendar window');
+
+$db->prepare('INSERT INTO billing_accounts (user_id) VALUES (?)')->execute([16]);
+$unconfiguredAccount = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO billing_usage_windows
+    (account_id,starts_at,ends_at,scan_limit,used_scans) VALUES (?,?,?,?,20)')
+    ->execute([$unconfiguredAccount, $currentMonthStart->format('Y-m-d H:i:s.u'),
+        $currentMonthStart->modify('+1 month')->format('Y-m-d H:i:s.u'), 20]);
+check($statusFor(16)['current']['code'] === 'free' && $quotaFor(16)['limit'] === 20
+    && $quotaFor(16)['remaining'] === 0,
+    'Unconfigured or unavailable paid plan resolves to the bounded exhausted Free quota');
+$unconfiguredOverLimit = $assertScan(16, 'fixture-missing-paid-plan-over-limit', 'No paid plan quota configured', 429);
+check(($unconfiguredOverLimit['error_code'] ?? null) === 'scan_quota_exhausted',
+    'Missing paid-plan configuration cannot silently grant unlimited scans');
 
 $db->exec("UPDATE billing_plans SET is_available=1 WHERE code='free';
     INSERT INTO billing_plan_versions (plan_id,version_no,billing_interval,price_minor,currency,scan_limit,quota_window,entitlements_json,is_available)

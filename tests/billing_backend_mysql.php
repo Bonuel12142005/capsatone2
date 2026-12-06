@@ -144,8 +144,8 @@ check($billingWithoutSchema->overview(0) === [
 $freeWithoutSchema = $billingWithoutSchema->subscription(2);
 check(($freeWithoutSchema['current']['code'] ?? null) === 'free'
     && (int)($freeWithoutSchema['current']['price_minor'] ?? -1) === 0
-    && ($freeWithoutSchema['quota']['limit'] ?? null) === null,
-    'Subscription status falls back to Free without billing tables');
+    && ($freeWithoutSchema['quota']['limit'] ?? null) === 20,
+    'Subscription status falls back to Free with the explicit default monthly quota without billing tables');
 
 $db->exec("CREATE TABLE billing_plans (id BIGINT PRIMARY KEY, code VARCHAR(24) NOT NULL) ENGINE=InnoDB");
 $db->exec("INSERT INTO billing_plans (id,code) VALUES (1,'partial-fixture')");
@@ -200,7 +200,8 @@ check((int)$db->query("SELECT COUNT(*) FROM information_schema.STATISTICS
       AND INDEX_NAME='uq_bill_proof_sha256' AND NON_UNIQUE=0 AND COLUMN_NAME='sha256'")->fetchColumn() === 1,
     'Proof hash migration restores its unique index after a partial schema state');
 check((int)$db->query('SELECT COUNT(*) FROM billing_plan_versions')->fetchColumn() === 0, 'No real price configuration');
-foreach ([1=>'admin', 2=>'user', 3=>'user', 4=>'admin', 5=>'user', 9=>'user', 10=>'user', 11=>'user', 12=>'user', 13=>'user'] as $id => $role) {
+foreach ([1=>'admin', 2=>'user', 3=>'user', 4=>'admin', 5=>'user', 9=>'user', 10=>'user', 11=>'user', 12=>'user', 13=>'user',
+    14=>'user', 15=>'user', 16=>'user'] as $id => $role) {
     $stmt = $db->prepare('INSERT INTO users (id,username,email,password_hash,role) VALUES (?,?,?,?,?)');
     $stmt->execute([$id,"fixture$id","fixture$id@example.test",password_hash(bin2hex(random_bytes(20)), PASSWORD_DEFAULT),$role]);
 }
@@ -629,7 +630,7 @@ try {
     check(getimagesizefromstring($download)['mime'] === 'image/png' && !str_contains($download, 'metadata-marker'), 'PNG re-encoding removed metadata');
     http(handle($first, $admin . "proof&id=$payment", 1), 200, 'Admin proof download');
     $pending = jsonResponse(handle($first,$route.'subscription',2),200,'Pending access');
-    check($pending['current']['code'] === 'free' && $pending['quota']['limit'] === null
+    check($pending['current']['code'] === 'free' && $pending['quota']['limit'] === 20
         && $pending['pending_changes'][0]['request_type'] === 'subscribe', 'Pending stays Free and is visible');
     $configure(true, null, 'rag_query');
     http(handle($first, 'rag/query', 2, ['query'=>'fixture']), 403, 'Pending payment cannot grant a paid feature');

@@ -6,6 +6,7 @@ require_once __DIR__ . '/BillingProblem.php';
 final class SubscriptionEntitlements
 {
     public const FEATURE_KEYS = ['screenshot_ocr', 'file_import', 'rag_query', 'marketplace_retrieval'];
+    private const FREE_MONTHLY_SCAN_LIMIT = 20;
 
     public function __construct(private readonly PDO $db) {}
 
@@ -82,7 +83,7 @@ final class SubscriptionEntitlements
     {
         $free = ['code' => 'free', 'display_name' => 'Free', 'plan_version_id' => null,
             'billing_interval' => 'monthly', 'price_minor' => 0, 'currency' => 'PHP',
-            'scan_limit' => null, 'quota_window' => null, 'entitlements_json' => '{}',
+            'scan_limit' => self::FREE_MONTHLY_SCAN_LIMIT, 'quota_window' => 'monthly', 'entitlements_json' => '{}',
             'starts_at' => null, 'expires_at' => null];
         try {
             $version = $this->one("SELECT v.id AS plan_version_id, v.quota_window, v.scan_limit

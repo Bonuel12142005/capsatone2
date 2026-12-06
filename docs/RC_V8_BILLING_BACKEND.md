@@ -3,8 +3,9 @@
 Billing transactions are disabled unless `ECHOTRACE_BILLING_ENABLED=1`. Admin
 catalog configuration remains available while that switch is off. The
 foundation seeds unavailable catalog identities only. The release adds no
-paid prices, quotas, payment instructions, or credentials. Free remains PHP 0;
-scans fail closed until an administrator configures a valid monthly Free quota.
+paid prices, payment instructions, or credentials. Free remains PHP 0 and has an
+explicit 20-scan UTC calendar-month quota, including when no Free catalog version
+is configured. Paid plans remain unchanged and billing remains disabled by default.
 See the entitlements guide for subscription quota and feature enforcement.
 
 ## Migration and configuration
