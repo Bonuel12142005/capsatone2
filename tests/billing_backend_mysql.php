@@ -483,7 +483,19 @@ try {
     ]);
     http($origin, 403, 'Browser mutation from untrusted origin');
     $before = $legacy(); // Snapshot after the existing API's ordinary schema compatibility check.
-    http(handle($first, $route . 'quote', 2, $quoteInput), 422, 'Unconfigured plan unavailable');
+    $unconfiguredQuote = handle($first, $route . 'quote', 2, $quoteInput);
+    $unconfiguredBody = curl_exec($unconfiguredQuote);
+    $unconfiguredStatus = curl_getinfo($unconfiguredQuote, CURLINFO_RESPONSE_CODE);
+    $unconfiguredPayload = is_string($unconfiguredBody) ? json_decode($unconfiguredBody, true) : null;
+    $unconfiguredError = is_array($unconfiguredPayload) ? ($unconfiguredPayload['error'] ?? null) : null;
+    $unconfiguredFailureKind = match ($unconfiguredError) {
+        'Billing operations are currently disabled.' => 'billing-disabled',
+        'Billing is temporarily unavailable.' => 'server-error',
+        'The plan version or payment method is unavailable.' => 'unconfigured-plan',
+        default => 'other-response',
+    };
+    check(is_string($unconfiguredBody) && $unconfiguredStatus === 422,
+        'Unconfigured plan unavailable: expected 422, got ' . $unconfiguredStatus . ' (' . $unconfiguredFailureKind . ')');
     $db->exec("UPDATE billing_plans SET is_available=1 WHERE code='basic_pro';
         INSERT INTO billing_plan_versions (id,plan_id,version_no,billing_interval,price_minor,currency,scan_limit,quota_window,entitlements_json,is_available)
             SELECT 1,id,1,'monthly',2337,'PHP',3,'monthly','{}',1 FROM billing_plans WHERE code='basic_pro';
