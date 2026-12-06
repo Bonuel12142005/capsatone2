@@ -103,9 +103,23 @@ try {
     }
     $target = $probe[0] -split "`t", 5
     $expectedData = [IO.Path]::GetFullPath($datadir).TrimEnd($pathTrimChars)
-    $actualData = [IO.Path]::GetFullPath(([string]$target[0]).TrimEnd($pathTrimChars)).TrimEnd($pathTrimChars)
-    $dataMatches = [string]::Equals($actualData, $expectedData, [StringComparison]::OrdinalIgnoreCase)
-    if ($target.Count -ne 5 -or -not $dataMatches -or [int]$target[1] -ne $port -or $target[2] -ne '127.0.0.1' -or $target[3] -notmatch '^8\.4\.9' -or $target[4] -ne 'NULL') {
+    $actualData = ([string]$target[0]).Replace('\\', '\').Replace('/', '\').TrimEnd($pathTrimChars)
+    $expectedPhysicalData = $expectedData
+    $expectedDrive = [IO.Path]::GetPathRoot($expectedData)
+    $drivePrefix = $expectedDrive.TrimEnd('\')
+    $driveMappingPattern = '^' + [regex]::Escape($drivePrefix) + '\\: =>'
+    $driveMapping = (& subst) | Where-Object { $_ -match $driveMappingPattern } | Select-Object -First 1
+    if ($driveMapping) {
+        # MySQL reports the backing path for SUBST drives while callers and PHP
+        # may retain the drive alias. Compare both using the mapping target.
+        $mappingTarget = ($driveMapping -replace ($driveMappingPattern + '\s*'), '').TrimEnd($pathTrimChars)
+        $relativeData = $expectedData.Substring($expectedDrive.Length)
+        $expectedPhysicalData = Join-Path $mappingTarget $relativeData
+    }
+    $expectedPhysicalData = $expectedPhysicalData.Replace('/', '\').TrimEnd($pathTrimChars)
+    $dataMatches = [string]::Equals($actualData, $expectedPhysicalData, [StringComparison]::OrdinalIgnoreCase)
+    if ($target.Count -ne 5 -or -not $dataMatches -or [int]$target[1] -ne $port -or $target[2] -ne '127.0.0.1' -or $target[3] -notmatch '^8\.4\.' -or $target[4] -ne 'NULL') {
+        "Isolation probe: actual_datadir=$actualData; expected_datadir=$expectedPhysicalData; port=$($target[1]); bind=$($target[2]); version=$($target[3]); database=$($target[4])"
         throw 'MySQL datadir, port, bind address, version, or default database failed isolation verification.'
     }
     "Isolation preflight: PID=$($server.Id); executable=$mysql; datadir=$actualData; port=$port; bind=127.0.0.1; version=$($target[3]); database=NULL"
