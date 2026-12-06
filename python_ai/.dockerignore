@@ -1,0 +1,34 @@
+# python_ai is the build context. Deny everything, then opt in runtime files.
+# Keep these entries exact: broad directory globs can re-include backups/data.
+**
+!__init__.py
+!app.py
+!db.py
+!retrain_registry.py
+!ocr_pipeline.py
+!requirements.txt
+!train_model.py
+!data_loader.py
+!models/
+!models/__init__.py
+!models/classifier.py
+!models/nlp_analysis.py
+!models/fake_review_model.pkl
+!models/tfidf_vectorizer.pkl
+!models/model_metadata.json
+!models/training_metrics.json
+!models/rag_vector_store.pkl
+!preprocessing/
+!preprocessing/__init__.py
+!preprocessing/text_cleaner.py
+!rag/
+!rag/__init__.py
+!rag/vector_store.py
+!rag/knowledge_base.py
+!rag/rag_engine.py
+!utils/
+!utils/report_export.py
+!tessdata/
+!tessdata/eng.traineddata
+!tessdata/tgl.traineddata
+!tessdata/osd.traineddata

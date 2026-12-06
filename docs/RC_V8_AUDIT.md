@@ -1,3 +1,4 @@
+> **Historical audit — superseded for current release decisions.** This document records earlier findings. References to echotrace.site describe the former configuration and must not be used for current deployment. The current canonical origin is https://echotrace.website. Refer to RC_V8_PREPRODUCTION_GATE.md for current release requirements.
 # EchoTrace RC v8 audit and release handoff
 
 RC v8 starts from local release commit `53f24292523c4a97a667ab66572b7915f6c554e7` on `release/google-extension-web-oauth-rc-20261202`. The exact deployed RC v7 artifact digest, active environment, Google Cloud registration, and schema were unavailable for comparison. Confirm release provenance and authenticated staging results before production approval.

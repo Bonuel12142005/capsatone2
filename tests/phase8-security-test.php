@@ -38,9 +38,53 @@ try {
     $assert(!str_contains($auth, "'dev_token'"), 'Password reset responses must not expose reset tokens.');
     $assert(str_contains($auth, '$this->db->beginTransaction();'), 'Password reset updates must be transactional.');
 
-    $middleware = $read('backend/middleware/AuthMiddleware.php');
-    $assert(!str_contains($middleware, '$_COOKIE[\'echotrace_token\']'), 'Authentication must not accept an ambient token cookie.');
-    $assert(str_contains($middleware, "status'] ?? 'blocked"), 'Authenticated users must be checked against current database status.');
+    require_once $root . '/backend/middleware/AuthMiddleware.php';
+
+    // The API supports legacy cookie sessions, with no ambient authority to write.
+    $secret = bin2hex(random_bytes(32));
+    putenv('ECHOTRACE_JWT_SECRET=' . $secret);
+    $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $db->exec("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, status TEXT);
+        INSERT INTO users VALUES (1,'fixture_user','user','active'), (2,'fixture_admin','admin','active'),
+            (3,'fixture_blocked','admin','blocked')");
+    AuthMiddleware::setDatabase($db);
+    AuthMiddleware::setAllowedCookieOrigins(['https://app.example.test']);
+    $token = JWT::generate(['id' => 1, 'role' => 'admin']);
+    $adminToken = JWT::generate(['id' => 2, 'role' => 'admin']);
+    $asRequest = static function (string $method, mixed $cookie, ?string $origin = null, ?string $authorization = null) {
+        $_SERVER = ['REQUEST_METHOD' => $method];
+        $_COOKIE = $cookie === null ? [] : ['echotrace_token' => $cookie];
+        if ($origin !== null) $_SERVER['HTTP_ORIGIN'] = $origin;
+        if ($authorization !== null) $_SERVER['HTTP_AUTHORIZATION'] = $authorization;
+        return AuthMiddleware::authenticate();
+    };
+
+    $assert(($asRequest('GET', $token)['role'] ?? '') === 'user', 'Cookie reads re-check the current database role.');
+    $assert($asRequest('GET', JWT::generate(['id' => 3])) === false, 'Blocked users cannot authenticate with a cookie.');
+    $assert($asRequest('GET', ['unexpected']) === false, 'Malformed cookies cannot authenticate.');
+    [$head, $body] = explode('.', $token);
+    $expired = JWT::base64UrlEncode(json_encode(['id' => 1, 'exp' => time() - 60], JSON_THROW_ON_ERROR));
+    $expiredToken = "$head.$expired." . JWT::base64UrlEncode(hash_hmac('sha256', "$head.$expired", $secret, true));
+    $assert($asRequest('GET', $expiredToken) === false, 'Expired cookie tokens cannot authenticate.');
+    $assert($asRequest('GET', "$head.$body." . JWT::base64UrlEncode(str_repeat(chr(0), 32))) === false,
+        'Cookie tokens still require valid signatures.');
+
+    foreach (['POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+        $assert($asRequest($method, $token) === false, "$method must reject cookie authentication without Origin.");
+        foreach (['null', 'https://other.example.test', 'https://app.example.test.evil.test'] as $origin) {
+            $assert($asRequest($method, $token, $origin) === false, "$method must reject untrusted cookie Origin.");
+        }
+        $assert(($asRequest($method, $token, 'https://app.example.test')['id'] ?? null) === 1,
+            "$method can use SHA-verified cookie authentication from the configured Origin.");
+    }
+    $assert(($asRequest('POST', $token, null, 'Bearer ' . $adminToken)['id'] ?? null) === 2,
+        'Explicit Bearer clients do not depend on cookie Origin and take precedence.');
+    $assert($asRequest('GET', $token, null, 'Bearer invalid') === false, 'Invalid Bearer must not fall back to cookies.');
+    $assert($asRequest('GET', $token, null, 'Basic Bearer ' . $adminToken) === false,
+        'An unrelated Authorization scheme must not fall back to cookies or accept embedded Bearer.');
+    $assert(str_contains($auth, "'httponly' => true") && str_contains($auth, "'samesite' => 'Lax'")
+        && str_contains($auth, "'secure' => " . '$isSecure'), 'Session issuance must retain HttpOnly, SameSite=Lax and the Secure configuration.');
+
 
     $serviceWorker = $read('frontend/sw.js');
     $assert(str_contains($serviceWorker, "event.request.headers.has('Authorization')"), 'Authenticated requests must not be cached by the service worker.');

@@ -62,6 +62,7 @@ require_once __DIR__ . '/../services/ReviewDatasetImporter.php';
 $database = new Database();
 $db = $database->getConnection();
 AuthMiddleware::setDatabase($db);
+AuthMiddleware::setAllowedCookieOrigins($allowed_origins);
 
 // 7. Parse Route Parameter
 $route = $_GET['route'] ?? '';
@@ -88,9 +89,11 @@ register_shutdown_function(static function () use (&$scan_stage, $request_id, $r
 });
 $content_type = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
 $is_multipart = str_starts_with($content_type, 'multipart/form-data');
-$max_request_bytes = in_array($route, ['scan/screenshot-ocr', 'scan/uploaded-reviews'], true)
-    ? 26 * 1024 * 1024
-    : 2 * 1024 * 1024;
+$max_request_bytes = match ($route) {
+    'scan/screenshot-ocr', 'scan/uploaded-reviews' => 26 * 1024 * 1024,
+    'billing/submit' => 3 * 1024 * 1024,
+    default => 2 * 1024 * 1024,
+};
 
 // Helper to get POST JSON input
 $input_data = [];
@@ -119,6 +122,12 @@ if ($request_method === 'POST' || $request_method === 'PUT' || $request_method =
 }
 
 // 8. Router Implementation
+if (is_string($route) && (str_starts_with($route, 'billing/') || str_starts_with($route, 'admin/billing/'))) {
+    require_once __DIR__ . '/../controllers/BillingController.php';
+    BillingController::dispatch($db, $route, $request_method, $input_data, $allowed_origins);
+    exit;
+}
+
 try {
     switch ($route) {
         case 'notifications':
@@ -393,6 +402,16 @@ try {
             break;
 
         case 'auth/logout':
+            if ($request_method !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed']);
+                break;
+            }
+            if (isset($_COOKIE['echotrace_token']) && !AuthMiddleware::hasTrustedCookieOrigin()) {
+                http_response_code(403);
+                echo json_encode(['success' => false, 'error_code' => 'cookie_origin_forbidden', 'error' => 'A trusted Origin is required to clear the session cookie.']);
+                break;
+            }
             $isSecure = (echotrace_env('ECHOTRACE_COOKIE_SECURE', '0') === '1');
             setcookie('echotrace_token', '', [
                 'expires' => time() - 3600,
@@ -498,7 +517,8 @@ try {
             $currentUser = AuthMiddleware::demandAuth();
             $scanController = new ScanController($db);
             $response = $scanController->scanProduct(intval($currentUser['id']), $input_data);
-            if (!$response['success']) http_response_code(422);
+            if (!$response['success']) http_response_code((int)($response['status'] ?? 422));
+            unset($response['status']);
             echo json_encode($response);
             break;
 
@@ -546,6 +566,7 @@ try {
                 break;
             }
             $currentUser = AuthMiddleware::demandAuth();
+            (new SubscriptionEntitlements($db))->requireFeature((int)$currentUser['id'], 'marketplace_retrieval');
             if (!RateLimiter::allow('scan-manual', (string)$currentUser['id'], 10, 60)) {
                 http_response_code(429);
                 echo json_encode(['success' => false, 'error_code' => 'scan_rate_limited', 'error' => 'Too many manual scans were requested. Wait a minute and retry.']);
@@ -591,6 +612,7 @@ try {
                 break;
             }
             $currentUser = AuthMiddleware::demandAuth();
+            (new SubscriptionEntitlements($db))->requireFeature((int)$currentUser['id'], 'screenshot_ocr');
             if (!RateLimiter::allow('scan-screenshot-ocr', (string)$currentUser['id'], 10, 60)) {
                 http_response_code(429);
                 echo json_encode(['success' => false, 'error_code' => 'scan_rate_limited', 'error' => 'Too many OCR requests were made. Wait a minute and retry.']);
@@ -613,6 +635,7 @@ try {
                 break;
             }
             $currentUser = AuthMiddleware::demandAuth();
+            (new SubscriptionEntitlements($db))->requireFeature((int)$currentUser['id'], 'file_import');
             if (!RateLimiter::allow('scan-uploaded-reviews', (string)$currentUser['id'], 10, 60)) {
                 http_response_code(429);
                 echo json_encode(['success' => false, 'error_code' => 'scan_rate_limited', 'error' => 'Too many uploaded review scans were requested. Wait a minute and retry.']);
@@ -727,7 +750,8 @@ try {
                 echo json_encode(["success" => false, "error" => "Method Not Allowed"]);
                 break;
             }
-            AuthMiddleware::demandAuth();
+            $currentUser = AuthMiddleware::demandAuth();
+            (new SubscriptionEntitlements($db))->requireFeature((int)$currentUser['id'], 'rag_query');
             $scanController = new ScanController($db);
             $response = $scanController->ragQuery($input_data);
             echo json_encode($response);
@@ -1106,6 +1130,9 @@ try {
             echo json_encode(["success" => false, "error" => "Route not found: '$route'"]);
             break;
     }
+} catch (BillingProblem $e) {
+    http_response_code($e->status);
+    echo json_encode(['success' => false, 'error_code' => 'subscription_feature_unavailable', 'error' => $e->getMessage()]);
 } catch (Throwable $e) {
     http_response_code(500);
     $diagnostic = [

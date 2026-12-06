@@ -5,13 +5,33 @@ require_once __DIR__ . '/JWT.php';
 class AuthMiddleware
 {
     private static ?PDO $db = null;
+    private static array $allowedCookieOrigins = [];
 
     public static function setDatabase(PDO $db): void
     {
         self::$db = $db;
     }
 
-    public static function authenticate()
+    public static function setAllowedCookieOrigins(array $origins): void
+    {
+        self::$allowedCookieOrigins = $origins;
+    }
+
+    public static function hasTrustedCookieOrigin(): bool
+    {
+        $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+        return $origin !== '' && $origin !== 'null' && $origin !== '*'
+            && in_array($origin, self::$allowedCookieOrigins, true);
+    }
+
+    private static function allowsCookieRequest(): bool
+    {
+        return in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'HEAD', 'OPTIONS'], true)
+            || self::hasTrustedCookieOrigin();
+    }
+
+    /** @return array{string, bool} Token and whether it came from the session cookie. */
+    private static function requestCredentials(): array
     {
         $authHeader = '';
         $headers = function_exists('getallheaders') ? getallheaders() : (function_exists('apache_request_headers') ? apache_request_headers() : []);
@@ -31,16 +51,27 @@ class AuthMiddleware
             $authHeader = trim($_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
         }
 
-        $token = '';
-        if (!empty($authHeader)) {
-            if (preg_match('/Bearer\s+(.*)$/i', $authHeader, $matches)) {
-                $token = trim($matches[1]);
-            }
-        } elseif (!empty($_COOKIE['echotrace_token'])) {
-            $token = trim($_COOKIE['echotrace_token']);
+        if ($authHeader !== '') {
+            return [preg_match('/\ABearer[ \t]+(\S+)\z/i', $authHeader, $matches) ? $matches[1] : '', false];
         }
 
-        if (!empty($token)) {
+        $cookie = $_COOKIE['echotrace_token'] ?? null;
+        $token = is_string($cookie) ? trim($cookie) : '';
+        return [$token, $token !== ''];
+    }
+
+    public static function authenticate(): array|false
+    {
+        [$token, $fromCookie] = self::requestCredentials();
+        if ($fromCookie && !self::allowsCookieRequest()) {
+            return false;
+        }
+        return self::authenticateToken($token);
+    }
+
+    private static function authenticateToken(string $token): array|false
+    {
+        if ($token !== '') {
             try {
                 $decoded = JWT::validate($token);
                 if ($decoded) {
@@ -71,7 +102,14 @@ class AuthMiddleware
 
     public static function demandAuth()
     {
-        $user = self::authenticate();
+        [$token, $fromCookie] = self::requestCredentials();
+        if ($fromCookie && !self::allowsCookieRequest()) {
+            http_response_code(403);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error_code' => 'cookie_origin_forbidden', 'error' => 'A trusted Origin is required for cookie-authenticated writes.']);
+            exit;
+        }
+        $user = self::authenticateToken($token);
         if (!$user) {
             http_response_code(401);
             header('Content-Type: application/json');

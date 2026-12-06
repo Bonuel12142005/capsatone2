@@ -30,7 +30,7 @@ Strict host-key checking was enabled for a read-only SSH Docker inspection of th
 | --- | --- |
 | fake_review_model.pkl | 6ff770b6c0cecee22879b37e30dfad321adfb701a106b2589452085ee78856da |
 | tfidf_vectorizer.pkl | 86bee622b8466251aff73950501869500cec85648e4556e9378bc06e66e7ba09 |
-| model_metadata.json | 89d83ecda95a737f44adbfebb8bbb64a12d705f5e8527fcea5e0b5d18ed38bd1 |
+| model_metadata.json | d964c18471180e52442a162eb4485a25755bb53191b28128c2c0748eac4e49e6 |
 
 Local RC v7 source and RC v8 artifacts match. Threshold is 0.727161. Both classifier runs on 291 held-out synthetic reviews returned fake precision 100%, recall 96.75%, F1 98.35%, and confusion matrix `[[137, 0], [5, 149]]` (genuine, fake).
 

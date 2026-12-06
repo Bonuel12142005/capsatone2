@@ -64,6 +64,123 @@ async function main() {
     historyStates.empty.forEach(text => assert.match(text, /No audit history yet/));
     assert.equal(historyStates.retry, 'Retry');
     console.log('Scan history error, retry action and empty state passed.');
+
+    const runtimeErrors = [];
+    page.on('pageerror', error => runtimeErrors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') runtimeErrors.push(message.text()); });
+    await page.evaluate(() => {
+      const fixtureScans = [
+        { id: 101, product_title: 'Suspicious Item', platform: 'shopee', scan_date: '2026-11-01T01:00:00Z', trust_score: 42, fake_count: 3, genuine_count: 0, uncertain_count: 1, scan_status: 'completed' },
+        { id: 102, product_title: 'Likely Genuine Item', platform: 'lazada', scan_date: '2026-11-02T01:00:00Z', trust_score: 91, fake_count: 0, genuine_count: 4, uncertain_count: 0, scan_status: 'completed' },
+        { id: 103, product_title: 'Mixed Item', platform: 'amazon', scan_date: '2026-11-03T01:00:00Z', trust_score: 67, fake_count: 1, genuine_count: 2, uncertain_count: 1, scan_status: 'completed' }
+      ];
+      allScans = fixtureScans;
+      populateHistoryTable(getDisplayedHistoryScans());
+      document.getElementById('view-dashboard').classList.remove('hidden');
+      document.getElementById('stat-scans').textContent = '3';
+      document.getElementById('stat-fakes').textContent = '4';
+      document.getElementById('stat-genuines').textContent = '6';
+      document.getElementById('stat-accuracy').textContent = '88.00%';
+      EchoTraceAuth.isAuthenticated = () => true;
+      EchoTraceAuth.isAdmin = () => true;
+      window.__dashboardReportLoads = 0;
+      window.__dashboardTableLoads = 0;
+      EchoTraceAPI.get = async route => {
+        if (route.startsWith('scan/report&scan_id=')) {
+          window.__openedDashboardReport = route;
+          return { success: true, report: { scan_id: 103, trust_score: 75, fake_count: 1, genuine_count: 2 }, reviews: [] };
+        }
+        if (route.startsWith('admin/scan-analytics')) {
+          window.__dashboardReportLoads++;
+          return { success: true, summary: {}, activity_trend: [], distribution: [], products: [], trust_trend: [] };
+        }
+        if (route.startsWith('admin/scan-reports')) {
+          window.__dashboardTableLoads++;
+          return { success: true, reports: [], pagination: { page: 1, total_pages: 1, total_records: 0, limit: 20 } };
+        }
+        throw new Error(`Unexpected admin test request: ${route}`);
+      };
+    });
+
+    await page.click('[data-dashboard-stat="fake"]');
+    let state = await page.evaluate(() => ({ filter: dashboardHistoryFilter, rows: document.getElementById('history-table-body').textContent }));
+    assert.equal(state.filter, 'fake');
+    assert.match(state.rows, /Suspicious Item/);
+    assert.match(state.rows, /Mixed Item/);
+    assert.doesNotMatch(state.rows, /Likely Genuine Item/);
+
+    await page.focus('[data-dashboard-stat="genuine"]');
+    await page.keyboard.press('Enter');
+    state = await page.evaluate(() => ({ filter: dashboardHistoryFilter, rows: document.getElementById('history-table-body').textContent }));
+    assert.equal(state.filter, 'genuine');
+    assert.match(state.rows, /Likely Genuine Item/);
+    assert.match(state.rows, /Mixed Item/);
+    assert.doesNotMatch(state.rows, /Suspicious Item/);
+
+    await page.click('[data-dashboard-stat="all"]');
+    await page.click('[data-dashboard-stat="accuracy"]');
+    state = await page.evaluate(() => ({ filter: dashboardHistoryFilter, rows: document.getElementById('history-table-body').textContent,
+      values: ['stat-scans', 'stat-fakes', 'stat-genuines', 'stat-accuracy'].map(id => document.getElementById(id).textContent) }));
+    assert.equal(state.filter, 'all');
+    assert.match(state.rows, /Suspicious Item/);
+    assert.match(state.rows, /Likely Genuine Item/);
+    assert.deepEqual(state.values, ['3', '4', '6', '88.00%']);
+    console.log('User statistic card click/keyboard activation, history filters, and displayed values passed.');
+
+    await page.evaluate(() => {
+      document.getElementById('view-admin').classList.remove('hidden');
+      switchAdminTab('dashboard');
+    });
+    const adminCards = await page.$$('[data-admin-dashboard-stat]');
+    assert.equal(adminCards.length, 8, 'All eight admin dashboard statistics are interactive');
+    for (const [index, card] of adminCards.entries()) {
+      const before = await page.evaluate(() => window.__dashboardReportLoads);
+      if (index === 0) await card.click();
+      else await card.evaluate(element => element.click());
+      assert.equal(await page.evaluate(() => window.__dashboardReportLoads), before + 1,
+        `One report load per admin statistic activation (${await card.evaluate(element => element.dataset.adminDashboardStat)})`);
+      const visible = await page.$eval('#admin-tab-reports', panel => !panel.classList.contains('hidden'));
+      assert.equal(visible, true, 'Admin dashboard statistic opens Reports');
+      await page.evaluate(() => switchAdminTab('dashboard'));
+    }
+    await page.focus('[data-admin-dashboard-stat="scans"]');
+    const beforeKeyboardAdmin = await page.evaluate(() => window.__dashboardReportLoads);
+    await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(() => window.__dashboardReportLoads), beforeKeyboardAdmin + 1, 'One report load per keyboard activation');
+    assert.equal(await page.$eval('#admin-tab-reports', panel => !panel.classList.contains('hidden')), true);
+
+    const reportCards = await page.$$('[data-admin-report-stat]');
+    assert.equal(reportCards.length, 8, 'All eight Reports summary statistics are interactive');
+    for (const [index, card] of reportCards.entries()) {
+      const before = await page.evaluate(() => window.__dashboardReportLoads);
+      if (index === 0) await card.click();
+      else await card.evaluate(element => element.click());
+      assert.equal(await page.evaluate(() => window.__dashboardReportLoads), before + 1,
+        `One report load per Reports statistic activation (${await card.evaluate(element => element.dataset.adminReportStat)})`);
+      assert.equal(await page.$eval('#admin-tab-reports', panel => !panel.classList.contains('hidden')), true);
+    }
+    await page.focus('[data-admin-report-stat="reviews"]');
+    const beforeKeyboardReport = await page.evaluate(() => window.__dashboardReportLoads);
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.__dashboardReportLoads), beforeKeyboardReport + 1, 'One report load per Reports keyboard activation');
+
+    const reportButton = await page.$('#history-table-body tr:nth-child(3) button');
+    assert.ok(reportButton, 'Rendered scan history retains its View Report action');
+    await page.click('#history-table-body tr:nth-child(3) button');
+    assert.match(await page.evaluate(() => window.__openedDashboardReport), /scan\/report&scan_id=103/);
+    await page.evaluate(() => closeResultsModal());
+    await page.click('#history-table-body [data-delete-scan-id="103"]');
+    assert.equal(await page.$eval('#history-delete-modal', modal => !modal.classList.contains('hidden')),
+      true, 'Delete opens the existing confirmation modal without deleting a record');
+    await page.evaluate(() => closeHistoryDeleteModal());
+
+    await page.evaluate(() => document.getElementById('view-admin').classList.remove('hidden'));
+    await page.click('#tab-users-btn');
+    assert.equal(await page.$eval('#admin-tab-users', panel => !panel.classList.contains('hidden')), true);
+    await page.click('#tab-dashboard-btn');
+    assert.equal(await page.$eval('#admin-tab-dashboard', panel => !panel.classList.contains('hidden')), true);
+    assert.deepEqual(runtimeErrors, [], `Dashboard interactions produced no browser errors: ${runtimeErrors.join('; ')}`);
+    console.log('Admin statistic cards, existing tabs, scan View/Delete actions, and browser error checks passed.');
   } finally {
     await browser.close();
   }

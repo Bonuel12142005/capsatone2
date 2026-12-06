@@ -1,7 +1,18 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
+    # Keep server-side files private even when Apache serves the project root.
+    RewriteRule "(^|/)[.]" - [R=404,L]
+    RewriteRule "^(?:database|python_ai|tests|scratch)(?:/|$)" - [R=404,L,NC]
+    RewriteRule "^(?:Dockerfile|router[.]php|maintenance(?:[.](?:php|flag|bat)|_mode[.]php|_config[.]json))$" - [R=404,L,NC]
+    # The published extension mirror is the only public static archive.
+    RewriteRule "^frontend/assets/EchoTrace_Extension[.]zip$" - [L]
+    # Match suffix chains and path-info before existing-file passthrough.
+    RewriteRule "[.](?:bak|bkp|backup|back|old|orig|save|swp|swo|before-[^/]*|env|sql|log|dump|dmp|zip|7z|rar|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|ini|conf|config|toml|ya?ml|pem|key|pfx|p12|pkl|pickle|db|sqlite3?(?:-wal|-shm|-journal)?)(?:[./~[:space:]]|$)" - [R=404,L,NC]
+    RewriteRule "~(?:/|$)" - [R=404,L]
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
     SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+    RewriteRule "^backend/api/index[.]php$" - [L]
+    RewriteRule "^backend(?:/|$)" - [R=404,L,NC]
     
     # Performance optimizations
     <IfModule mod_headers.c>
@@ -33,6 +44,9 @@
     RewriteCond %{REQUEST_FILENAME} -d
     RewriteRule ^ - [L]
     
+    # Resolve assets linked from the SPA when Apache serves the project root.
+    RewriteRule "^((?:assets|css|js)/.+|manifest[.]json|sw[.]js|google-extension-auth[.]html)$" frontend/$1 [END]
+
     # Everything else goes to frontend (SPA routing)
     RewriteRule ^(.*)$ frontend/index.html [QSA,L]
 </IfModule>

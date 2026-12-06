@@ -18,7 +18,7 @@ class Database
         $this->password = echotrace_env('ECHOTRACE_DB_PASSWORD', '');
     }
 
-    public function getConnection()
+    public function getConnection(bool $initialize = true)
     {
         $this->conn = null;
 
@@ -33,8 +33,15 @@ class Database
             $this->conn->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 
             // Run migrations (creates tables + seed data if they don't exist)
-            $this->runMigrations();
+            if ($initialize) {
+                $this->runMigrations();
+            } else {
+                $this->conn->setAttribute(PDO::ATTR_EMULATE_PREPARES, false);
+            }
         } catch (PDOException $exception) {
+            if (!$initialize) {
+                throw $exception;
+            }
             header('Content-Type: application/json');
             echo json_encode([
                 "success" => false,
@@ -45,6 +52,12 @@ class Database
         }
 
         return $this->conn;
+    }
+
+    public static function applyBillingMigrations(PDO $db): void
+    {
+        require_once __DIR__ . '/../services/BillingMigrations.php';
+        BillingMigrations::apply($db);
     }
 
     // ---------------------------------------------------------------
@@ -66,16 +79,9 @@ class Database
             return; // Tables already in place — skip DDL execution
         }
 
-        // Run every CREATE TABLE statement in a single transaction
-        $this->conn->beginTransaction();
-        try {
-            $this->conn->exec($this->getSchemaDDL());
-            $this->conn->exec($this->getSeedSQL());
-            $this->conn->commit();
-        } catch (Exception $e) {
-            $this->conn->rollBack();
-            throw $e;
-        }
+        // MySQL DDL commits implicitly. Seed defaults after the schema exists.
+        $this->conn->exec($this->getSchemaDDL());
+        $this->conn->exec($this->getSeedSQL());
     }
 
     private function addMissingColumns()
@@ -261,10 +267,17 @@ class Database
           `username`      VARCHAR(50)  NOT NULL UNIQUE,
           `email`         VARCHAR(100) NOT NULL UNIQUE,
           `password_hash` VARCHAR(255) NOT NULL,
+          `google_id` VARCHAR(255) DEFAULT NULL UNIQUE,
+          `email_verified_at` TIMESTAMP NULL DEFAULT NULL,
           `role`          ENUM('user','admin') DEFAULT 'user',
           `status`        ENUM('active','blocked') DEFAULT 'active',
           `created_at`    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           `updated_at`    TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+
+        CREATE TABLE IF NOT EXISTS `initial_admin_provisioning` (
+          `id` TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+          `completed_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB;
 
         -- 2. Products
@@ -429,29 +442,16 @@ class Database
     // ---------------------------------------------------------------
     // Seed data — INSERT IGNORE so re-runs are safe.
     // Test Accounts:
-    // admin / Admin123!
-    // user / User123!
+
+
     // mackky / MC123456
     // mckenllyhuertas / MC123456
     // ---------------------------------------------------------------
     private function getSeedSQL(): string
     {
         return "
-        INSERT IGNORE INTO `users`
-          (`username`, `email`, `password_hash`, `role`, `status`)
-        VALUES
-          ('admin', 'admin@echotrace.com',
-           '\$2y\$10\$Am2O44ForN7cV4O/mAebN.DncBKBK7VSV3G9kAGAuOIqwZYKjN/sy',
-           'admin', 'active'),
-          ('user', 'user@echotrace.com',
-           '\$2y\$10\$zjhCIxJ25vBbojJWnU4Q1eDEk/5MjMjvD6vh6ju.ZlMH0wgVDL02K',
-           'user', 'active'),
-          ('mackky', 'mackky@echotrace.com',
-           '\$2y\$10\$A00eurKBgxjzXaOAkFFLpOtXdsvlKocEy3coBrHbjFZ9UzdRxc.9C',
-           'user', 'active'),
-          ('mckenllyhuertas', 'mckenllyhuertas@gmail.com',
-           '\$2y\$10\$A00eurKBgxjzXaOAkFFLpOtXdsvlKocEy3coBrHbjFZ9UzdRxc.9C',
-           'user', 'active');
+
+
 
         INSERT IGNORE INTO `settings` (`setting_key`, `setting_value`)
         VALUES

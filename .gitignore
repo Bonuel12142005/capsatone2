@@ -81,3 +81,7 @@ cache/
 scratch/
 python_ai/models/candidates/
 
+
+# Local fresh-install backups and disposable test server
+/.rc8-fresh-install-backup/
+/.rc8-install-fixture/

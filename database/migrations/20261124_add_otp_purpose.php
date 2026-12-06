@@ -1,28 +1,29 @@
 <?php
-// database/migrations/20261124_add_otp_purpose.php
-require_once __DIR__ . '/../../backend/config/env.php';
-require_once __DIR__ . '/../../backend/config/database.php';
+declare(strict_types=1);
 
-try {
-    $db = (new Database())->getConnection();
-    
-    // Check if column already exists
-    $cols = $db->query("SHOW COLUMNS FROM email_verification_challenges LIKE 'purpose'")->fetchAll();
-    if (empty($cols)) {
-        $db->exec("ALTER TABLE email_verification_challenges 
-                   ADD COLUMN purpose ENUM('registration', 'login') NOT NULL DEFAULT 'registration' AFTER user_id");
-        $db->exec("CREATE INDEX idx_user_purpose_active ON email_verification_challenges (user_id, purpose, is_used, is_invalidated, expires_at)");
-        echo "Successfully added 'purpose' column and index to email_verification_challenges.\n";
-    } else {
-        echo "'purpose' column already exists in email_verification_challenges.\n";
-    }
-
-    // Verify schema
-    $stmt = $db->query("DESCRIBE email_verification_challenges");
-    echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC), JSON_PRETTY_PRINT) . PHP_EOL;
-
-} catch (Exception $e) {
-    echo "Migration failed: " . $e->getMessage() . PHP_EOL;
+// Explicit, repeat-safe companion to 20261124_add_otp_purpose.sql.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+if (getenv('ECHOTRACE_APPLY_OTP_MIGRATION') !== '1' || count($argv) !== 2) {
+    fwrite(STDERR, "Set ECHOTRACE_APPLY_OTP_MIGRATION=1 and pass the explicitly selected database name.\n");
     exit(1);
 }
 
+require_once __DIR__ . '/../../backend/config/env.php';
+require_once __DIR__ . '/../../backend/config/database.php';
+require_once __DIR__ . '/../../backend/services/OtpPurposeMigration.php';
+
+try {
+    if (trim((string)echotrace_env('ECHOTRACE_DB_HOST', '')) === ''
+        || echotrace_env('ECHOTRACE_DB_NAME', '') !== $argv[1]) {
+        throw new InvalidArgumentException('Explicit database host and matching schema confirmation are required.');
+    }
+    $db = (new Database())->getConnection(false);
+    OtpPurposeMigration::apply($db);
+    fwrite(STDOUT, "OTP purpose migration complete; existing challenge rows were preserved.\n");
+} catch (Throwable) {
+    fwrite(STDERR, "OTP purpose migration failed. Verify the selected schema and migration state.\n");
+    exit(1);
+}

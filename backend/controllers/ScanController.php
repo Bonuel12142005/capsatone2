@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/env.php';
 require_once __DIR__ . '/../services/ReviewExtractor.php';
 require_once __DIR__ . '/../services/ReviewDatasetImporter.php';
 require_once __DIR__ . '/../services/ScreenshotOcrService.php';
+require_once __DIR__ . '/../services/ScanQuota.php';
 
 class ScanController
 {
@@ -530,6 +531,40 @@ class ScanController
             ];
         }
 
+        $quota = new ScanQuota($this->db);
+        $lease = null;
+        try {
+            $lease = $quota->reserve((int)$user_id, $request_id);
+            return $this->analyzeAndPersistScan($user_id, $request_id, $platform, $external_id, $title, $url,
+                $image_url, $rating, $reviews, $review_source, $scan_metadata, $ai_payload,
+                $duplicateReviewsRemoved, $scanStartedAt, $quota, $lease);
+        } catch (BillingProblem $error) {
+            $existing = $this->scanHistoryModel->findByRequestId($user_id, $request_id);
+            if ($existing) return $this->buildExistingScanResponse($existing);
+            return [
+                'success' => false,
+                'status' => $error->status,
+                'error_code' => $error->status === 429 ? 'scan_quota_exhausted'
+                    : ($error->status === 503 ? 'scan_quota_unavailable' : 'scan_request_conflict'),
+                'error' => $error->getMessage(),
+            ];
+        } finally {
+            if ($lease !== null) {
+                try {
+                    $quota->release((int)$user_id, $lease);
+                } catch (Throwable) {
+                    error_log('EchoTrace scan reservation release failed. Lease recovery will retry.');
+                }
+            }
+        }
+    }
+
+    private function analyzeAndPersistScan(
+        int|string $user_id, string $request_id, string $platform, string $external_id,
+        string $title, string $url, string $image_url, float $rating, array $reviews,
+        string $review_source, ?array $scan_metadata, array $ai_payload,
+        int $duplicateReviewsRemoved, float $scanStartedAt, ScanQuota $quota, ?array $lease
+    ): array {
         // 3. Request Analysis from Python Flask AI service
         $python_url = rtrim(echotrace_ai_url(), '/') . "/analyze";
         $ch = curl_init($python_url);
@@ -646,6 +681,7 @@ class ScanController
         // 4. Save Reviews & Analysis results to database
         $this->db->beginTransaction();
         try {
+            if ($lease !== null) $quota->lockForPersistence((int)$user_id, $lease);
             // Keep product, reviews, analysis, scan history, and report creation
             // in one transaction. A failed model or report write cannot leave an
             // orphaned product or a scan that appears successful.
@@ -752,6 +788,7 @@ class ScanController
                 throw new RuntimeException("Analysis completed, but the scan report could not be saved.");
             }
 
+            if ($lease !== null) $quota->finalize($lease, (int)$scan_history_id);
             $this->db->commit();
 
             // 7. Add notification after the audit transaction; a notification
@@ -799,6 +836,7 @@ class ScanController
             ];
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
+            if ($e instanceof BillingProblem) throw $e;
             error_log('EchoTrace scan persistence failed: ' . $e->getMessage());
             $existing_scan = $this->scanHistoryModel->findByRequestId($user_id, $request_id);
             if ($existing_scan) {

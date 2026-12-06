@@ -28,7 +28,7 @@ EchoTrace/
 │   ├── scripts/               # content.js & background.js
 │   └── popup/                 # Ext popup panel UI, js, css
 └── database/
-    └── echotrace.sql          # MySQL Schema & seed settings/accounts
+    └── echotrace.sql          # MySQL schema and application defaults
 ```
 
 ---
@@ -44,10 +44,13 @@ EchoTrace/
 ## Installation & Setup Guide
 
 ### 1. Database Configuration
-1. Open your MySQL client (e.g., phpMyAdmin inside Laragon).
-2. Create a database named `echotrace` (or let the script handle it).
-3. Import the file `database/echotrace.sql`.
-4. If your MySQL credentials differ from the default (`root` with no password), update them in `backend/config/database.php`.
+1. Create a new, dedicated MySQL database and database user.
+2. Configure `ECHOTRACE_DB_HOST`, `ECHOTRACE_DB_NAME`, `ECHOTRACE_DB_USER`, and `ECHOTRACE_DB_PASSWORD` for that installation.
+3. Select the fresh database in your MySQL client, then import `database/echotrace.sql`. The schema contains application defaults and starts with an empty users table.
+4. Before opening public registration, run `php backend/cli/provision_initial_admin.php` from a trusted local terminal. Supply `ECHOTRACE_INITIAL_ADMIN_USERNAME`, `ECHOTRACE_INITIAL_ADMIN_EMAIL`, and `ECHOTRACE_INITIAL_ADMIN_PASSWORD` through the CLI process environment. Use a password manager to generate a unique random password of 20 to 72 bytes, inject it without echoing or recording it in shell history, and clear the temporary variables afterward. Use an email address you control. The CLI trusts the operator to verify email ownership.
+5. Setup refuses an installation that already has users or a completion marker. Preserve the marker in database backups and restores. Never run fresh-install setup against an existing production database. Existing installations continue using their current administrator accounts. Never reuse former default test credentials.
+
+See [RC v8 fresh-install and server configuration](docs/RC_V8_FRESH_INSTALL.md) for deployment requirements.
 
 ### 2. Launch PHP Server (Laragon)
 - Place the project folder in your root server directory (e.g., `C:/laragon/www/capsatone2/`).
@@ -80,9 +83,7 @@ EchoTrace/
 ## Running Verification
 
 ### Manual Frontend Scan (No Extension needed)
-1. Register a new account or log in with the default credentials:
-   - **Admin Account:** Username: `admin` | Password: `Admin123!`
-   - **User Account:** Username: `user` | Password: `User123!`
+1. Register a standard account or sign in with your provisioned account.
 2. In the dashboard, click **New Manual Scan**.
 3. Select a platform (e.g. Amazon), fill in details, and click **Load sample reviews** to auto-inject test reviews.
 4. Click **Execute Review Audit**.

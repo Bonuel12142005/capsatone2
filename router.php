@@ -2,14 +2,16 @@
 // Root router for PHP built-in server on Railway (-t frontend router.php)
 $uri = rawurldecode(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
 
-// Block sensitive paths and root config/source files
-if (preg_match('#^/(\.env|backend/config|database|python_ai|tests|scratch|Dockerfile|railway\.toml|router\.php)#i', $uri)) {
+// Normalize separators before checking private paths.
+$uri = str_replace(chr(92), '/', $uri);
+$private = preg_match('#(?:^|/)(?:[.][^/]*(?:/|$)|(?:database|python_ai|tests|scratch)(?:/|$))#i', $uri);
+$api = $uri === '/backend/api/index.php';
+if ($private || (!$api && preg_match('#^/+(?:backend(?:/|$)|Dockerfile|railway[.]toml|router[.]php)#i', $uri))) {
     http_response_code(404);
     exit;
 }
 
-// Route API requests to backend/api/index.php (retaining ?route=...)
-if (str_starts_with($uri, '/backend/api/')) {
+if ($api) {
     require __DIR__ . '/backend/api/index.php';
     return true;
 }

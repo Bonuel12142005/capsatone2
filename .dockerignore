@@ -12,3 +12,46 @@
 !python_ai/models/fake_review_model.pkl
 !python_ai/models/tfidf_vectorizer.pkl
 !python_ai/models/training_metrics.json
+# Exclude historical training snapshots while retaining the current Python sources.
+python_ai/models/fake_review_model_phase1.pkl
+python_ai/models/tfidf_vectorizer_phase1.pkl
+python_ai/models/training_metrics_phase1.json
+
+# Exclude local credentials and retired helpers inside allowed trees.
+**/.env
+**/.env.*
+**/.git
+**/node_modules
+**/__pycache__
+**/.rc8-*
+**/tests
+**/*.bak
+**/*.bak.*
+**/*.before-*
+**/*.tmp
+**/*.log
+**/*.pem
+**/*.key
+**/*.sql
+backend/create_user.php
+backend/setup_user.php
+backend/setup_test_accounts.php
+backend/check_users.php
+
+# Explicit migration CLI inputs, without other schema or fixture files.
+!database/
+database/*
+!database/migrations/
+database/migrations/*
+!database/migrations/20261021_add_notification_center.sql
+!database/migrations/20261021_add_scan_request_id.sql
+!database/migrations/20261021_add_scan_review_ids.sql
+!database/migrations/20261022_add_scan_uncertain_count.sql
+!database/migrations/20261124_add_otp_purpose.php
+!database/migrations/20261124_add_otp_purpose.sql
+!database/migrations/20261129_add_ai_retrain_jobs.sql
+!database/migrations/20261201_create_google_extension_oauth_transactions.sql
+!database/migrations/20261203_create_billing_foundation.sql
+!database/migrations/20261203_seed_billing_plan_identities.sql
+!database/migrations/20261204_restrict_billing_actor_deletion.sql
+!database/migrations/20261205_unique_billing_proof_sha256.sql

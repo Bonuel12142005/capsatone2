@@ -27,7 +27,7 @@ const EchoTraceAPI = (() => {
         return headers;
     };
 
-    const request = async (endpoint, options = {}) => {
+    const request = async (endpoint, options = {}, imageDownload = false) => {
         // Build a proper REST path: http://localhost/capsatone2/backend/api/index.php?route=admin/dashboard
         const url = baseURL.includes('?route=') ? `${baseURL}${endpoint}` : `${baseURL}/${endpoint}`;
         const defaultOptions = {
@@ -39,6 +39,11 @@ const EchoTraceAPI = (() => {
 
         try {
             const response = await fetch(url, defaultOptions);
+            if (response.ok && imageDownload) {
+                const mime = (response.headers.get('Content-Type') || '').split(';')[0].toLowerCase();
+                if (!['image/png', 'image/jpeg'].includes(mime)) throw new Error('The payment proof is unavailable.');
+                return response.blob();
+            }
             let data = null;
             try {
                 data = await response.json();
@@ -65,7 +70,7 @@ const EchoTraceAPI = (() => {
                     sessionStorage.removeItem('echotrace_user');
                     sessionStorage.removeItem('echotrace_cookie_session');
                     sessionStorage.removeItem('echotrace_token_written_at');
-                    window.dispatchEvent(new Event('authChange'));
+                    window.dispatchEvent(new CustomEvent('authChange', { detail: { sessionExpired: true } }));
                 }
                 const requestError = new Error(data?.error || `EchoTrace server error (HTTP ${response.status}).`);
                 requestError.code = data?.error_code || 'server_error';
@@ -88,6 +93,7 @@ const EchoTraceAPI = (() => {
         get: (endpoint) => request(endpoint, { method: 'GET' }),
         post: (endpoint, body, options = {}) => request(endpoint, { ...options, method: 'POST', body: JSON.stringify(body) }),
         upload: (endpoint, formData, options = {}) => request(endpoint, { ...options, method: 'POST', headers: getHeaders(false), body: formData }),
+        downloadImage: (endpoint) => request(endpoint, { method: 'GET', redirect: 'error' }, true),
         put: (endpoint, body, options = {}) => request(endpoint, { ...options, method: 'PUT', body: JSON.stringify(body) }),
         patch: (endpoint, body, options = {}) => request(endpoint, { ...options, method: 'PATCH', body: JSON.stringify(body) }),
         delete: (endpoint, body) => request(endpoint, { method: 'DELETE', body: body === undefined ? undefined : JSON.stringify(body) }),

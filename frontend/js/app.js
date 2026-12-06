@@ -71,7 +71,9 @@ document.addEventListener('DOMContentLoaded', () => {
     initApp();
 
     // Listen for auth state changes
-    window.addEventListener('authChange', () => {
+    window.addEventListener('authChange', (event) => {
+        EchoTraceBilling.sessionChanged();
+        EchoTraceAdminBilling.sessionChanged();
         updateNavbar();
         if (dashboardHistoryOwner !== null && dashboardHistoryOwner !== EchoTraceAuth.getUser()?.id) {
             clearDashboardHistory();
@@ -85,11 +87,15 @@ document.addEventListener('DOMContentLoaded', () => {
         // prevents a fast 401 on a parallel dashboard request from
         // immediately redirecting the user who just successfully logged in.
         const currentHash = (window.location.hash.substring(1) || 'landing').split('?')[0];
-        const protectedPages = ['dashboard', 'report', 'profile', 'admin', 'rag-assistant', 'audit-history'];
+        const protectedPages = ['dashboard', 'report', 'profile', 'admin', 'rag-assistant', 'audit-history', 'billing'];
         const tokenAge = Date.now() - (parseInt(sessionStorage.getItem('echotrace_token_written_at') || '0', 10));
         const tokenJustWritten = tokenAge < 3000;
         if (!EchoTraceAuth.isAuthenticated() && !tokenJustWritten && protectedPages.includes(currentHash)) {
-            navigateTo('landing');
+            if (currentHash === 'billing' && event.detail?.sessionExpired) {
+                navigateTo('login', 'reason=session-expired');
+            } else {
+                navigateTo('landing');
+            }
         } else if (EchoTraceAuth.isAuthenticated() && currentHash === 'login') {
             navigateTo('dashboard');
             const pendingScanId = sessionStorage.getItem('echotrace_pending_scan_id');
@@ -294,6 +300,8 @@ const handleRoute = (routeString) => {
     const parts = routeString.split('?');
     const page = parts[0];
     const params = new URLSearchParams(parts[1] || '');
+    if (page !== 'billing') EchoTraceBilling.leave();
+    if (page !== 'admin') EchoTraceAdminBilling.leave();
 
     const targetSectionId = `view-${page}`;
     const targetElement = document.getElementById(targetSectionId);
@@ -305,7 +313,7 @@ const handleRoute = (routeString) => {
     }
 
     // Auth Route Guard
-    const protectedPages = ['dashboard', 'report', 'profile', 'admin', 'rag-assistant', 'audit-history'];
+    const protectedPages = ['dashboard', 'report', 'profile', 'admin', 'rag-assistant', 'audit-history', 'billing'];
     if (protectedPages.includes(page) && !EchoTraceAuth.isAuthenticated()) {
         navigateTo('login');
         return;
@@ -322,6 +330,12 @@ const handleRoute = (routeString) => {
     // Route-specific loader actions
     if (page === 'verify-email') {
         initVerifyEmailView();
+    } else if (page === 'billing') {
+        EchoTraceBilling.open();
+    } else if (page === 'login' && params.get('reason') === 'session-expired') {
+        const error = document.getElementById('login-error');
+        error.textContent = 'Your session expired. Sign in again to view billing.';
+        error.classList.remove('hidden');
     } else if (page === 'dashboard') {
         loadDashboardData();
     } else if (page === 'report') {
@@ -334,6 +348,7 @@ const handleRoute = (routeString) => {
     } else if (page === 'profile') {
         loadProfileData();
     } else if (page === 'admin') {
+        if (params.get('tab') === 'billing' || activeAdminTab === 'billing') switchAdminTab('billing');
         loadAdminData();
     } else if (page === 'rag-assistant') {
         loadRagAssistant();
@@ -883,6 +898,7 @@ const submitPassword = async (e) => {
 
 let allScans = [];
 let dashboardHistoryOwner = null;
+let dashboardHistoryFilter = 'all';
 
 function clearDashboardHistory() {
     dashboardRequestSequence++;
@@ -929,7 +945,47 @@ const toggleAllHistorySelections = (checked) => {
 
 const getDisplayedHistoryScans = () => {
     const search = document.getElementById('history-search')?.value.trim().toLowerCase() || '';
-    return search ? allScans.filter(s => String(s.product_title || '').toLowerCase().includes(search) || String(s.platform || '').toLowerCase().includes(search)) : allScans;
+    return allScans.filter(scan => {
+        const matchesSearch = !search || String(scan.product_title || '').toLowerCase().includes(search)
+            || String(scan.platform || '').toLowerCase().includes(search);
+        const matchesClassification = dashboardHistoryFilter === 'fake'
+            ? Number(scan.fake_count) > 0
+            : dashboardHistoryFilter === 'genuine'
+                ? Number(scan.genuine_count) > 0
+                : true;
+        return matchesSearch && matchesClassification;
+    });
+};
+
+const openUserStatistic = (filter = 'all') => {
+    dashboardHistoryFilter = ['fake', 'genuine'].includes(filter) ? filter : 'all';
+    const search = document.getElementById('history-search');
+    if (search) search.value = '';
+    populateHistoryTable(getDisplayedHistoryScans());
+    document.getElementById('recent-audit-history-section')?.scrollIntoView({ block: 'start' });
+};
+
+const openAdminStatistic = () => {
+    if (!EchoTraceAuth.isAuthenticated() || !EchoTraceAuth.isAdmin()) return;
+    switchAdminTab('reports');
+    const target = document.getElementById('asr-table-body')?.closest('.admin-table-container')
+        || document.getElementById('admin-tab-reports');
+    target?.scrollIntoView({ block: 'start' });
+};
+
+const activateDashboardStatistic = (event) => {
+    if (event.type === 'keydown') {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+    }
+    const card = event.currentTarget;
+    if (card?.hasAttribute('data-dashboard-stat')) {
+        openUserStatistic(card.dataset.dashboardStat);
+        return;
+    }
+    if (card?.hasAttribute('data-admin-dashboard-stat') || card?.hasAttribute('data-admin-report-stat')) {
+        openAdminStatistic();
+    }
 };
 
 const openHistoryDeleteModal = (request) => {
@@ -1093,7 +1149,7 @@ const loadDashboardData = async () => {
         });
 
         // 1. Render Table Rows (independent of charts or stats)
-        populateHistoryTable(allScans);
+        populateHistoryTable(getDisplayedHistoryScans());
 
         // 2. Compute and update stat cards safely
         try {
@@ -1415,6 +1471,7 @@ let isOcrExtracting = false;
 let isScreenshotAnalyzing = false;
 let screenshotOcrController = null;
 let screenshotAnalysisController = null;
+let isScreenshotAnalysisQueued = false;
 
 const openScanModal = () => {
     const modal = document.getElementById('scan-modal');
@@ -1505,9 +1562,7 @@ const addScreenshotFiles = (files) => {
     }
 
     if (added.length) {
-        screenshotFiles = screenshotFiles.concat(added);
-        renderScreenshotPreviews();
-        updateScreenshotStatusPill('Screenshots ready — extract when ready', 'emerald');
+        replaceScreenshotFiles(screenshotFiles.concat(added));
         showScreenshotWarning('Screenshots are selected. Click “Extract Reviews” to process them; no review text is assumed before OCR completes.');
     }
 };
@@ -1582,38 +1637,90 @@ const renderScreenshotPreviews = () => {
     if (window.lucide) lucide.createIcons();
 };
 
+const resetScreenshotOcr = () => {
+    screenshotOcrController?.abort();
+    screenshotOcrController = null;
+    isOcrExtracting = false;
+    extractedReviews = extractedReviews.filter(review => !review.screenshotBatch);
+    extractedDuplicatesRemoved = 0;
+    extractedOcrWarnings = [];
+    dismissScreenshotWarning();
+    hideOcrProgress();
+};
+
+const resetScreenshotAnalysis = () => {
+    screenshotAnalysisController?.abort();
+    screenshotAnalysisController = null;
+    isScreenshotAnalysisQueued = false;
+    isScreenshotAnalyzing = false;
+    screenshotScanResult = null;
+    document.getElementById('screenshot-scan-result')?.classList.add('hidden');
+    const label = document.getElementById('btn-analyze-screenshots-text');
+    if (label) label.textContent = 'Analyze Reviews with AI';
+};
+
+const cancelQueuedScreenshotAnalysis = () => {
+    if (!isScreenshotAnalysisQueued) return;
+    resetScreenshotAnalysis();
+    updateScreenshotStatusPill('Reviews changed — analyze when ready', 'amber');
+};
+
+const replaceScreenshotFiles = (files) => {
+    screenshotFiles = files;
+    resetScreenshotOcr();
+    resetScreenshotAnalysis();
+    renderScreenshotPreviews();
+    renderExtractedReviews();
+    updateScreenshotStatusPill(files.length ? 'Screenshots ready — extract when ready' : 'Ready', 'emerald');
+};
+
 const removeScreenshotFile = (index) => {
     if (index >= 0 && index < screenshotFiles.length) {
-        screenshotFiles.splice(index, 1);
-        renderScreenshotPreviews();
-        if (!screenshotFiles.length) {
-            updateScreenshotStatusPill('Ready', 'emerald');
-            hideOcrProgress();
-        }
+        replaceScreenshotFiles(screenshotFiles.filter((_, position) => position !== index));
     }
 };
 
-const clearAllScreenshots = () => {
-    screenshotFiles = [];
-    renderScreenshotPreviews();
-    hideOcrProgress();
-    updateScreenshotStatusPill('Ready', 'emerald');
+const clearAllScreenshots = () => replaceScreenshotFiles([]);
+
+const validReviewText = (value) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u.test(text) ? text : '';
+};
+
+const reviewCanBeConfirmed = review => Boolean(validReviewText(review.text)) &&
+    (!review.screenshotBatch || (screenshotFiles.length > 0 && review.screenshotBatch === screenshotFiles));
+
+const getConfirmedScreenshotReviews = () =>
+    extractedReviews.filter(review => review.selected === true && reviewCanBeConfirmed(review));
+
+const buildConfirmedScreenshotReviews = () => getConfirmedScreenshotReviews().map((review, index) => ({
+    id: review.id || `ocr-${index + 1}`,
+    text: validReviewText(review.text),
+    author: review.author || 'Anonymous',
+    rating: review.rating ?? null
+}));
+
+const updateScreenshotReviewControls = () => {
+    const busy = isOcrExtracting || isScreenshotAnalyzing;
+    const count = getConfirmedScreenshotReviews().length;
+    const analyze = document.getElementById('btn-analyze-screenshots');
+    const extract = document.getElementById('btn-extract-screenshots');
+    const stat = document.getElementById('extracted-valid-stat');
+    if (analyze) analyze.disabled = busy || count === 0;
+    if (extract) extract.disabled = busy;
+    if (stat) stat.textContent = `Confirmed for analysis: ${count} / ${extractedReviews.length}`;
+    document.getElementById('btn-cancel-screenshot-processing')?.classList.toggle('hidden', !busy);
 };
 
 const renderExtractedReviews = () => {
     const list = document.getElementById('extracted-reviews-list');
     const badge = document.getElementById('extracted-count-badge');
     const statsBar = document.getElementById('extracted-stats-bar');
-    const analyzeBtn = document.getElementById('btn-analyze-screenshots');
+    updateScreenshotReviewControls();
     if (!list) return;
 
     const count = extractedReviews.length;
-    const selectedCount = extractedReviews.filter(review => review.selected !== false && review.text && review.text.trim()).length;
     if (badge) badge.textContent = `${count} Review${count === 1 ? '' : 's'}`;
-
-    if (analyzeBtn) {
-        analyzeBtn.disabled = selectedCount === 0 || isScreenshotAnalyzing;
-    }
 
     if (count === 0) {
         list.innerHTML = `
@@ -1631,10 +1738,8 @@ const renderExtractedReviews = () => {
     if (statsBar) {
         statsBar.classList.remove('hidden');
         const languages = [...new Set(extractedReviews.map(r => r.language || 'English'))];
-        const validStat = document.getElementById('extracted-valid-stat');
         const screenshotStat = document.getElementById('extracted-screenshot-stat');
         const langStat = document.getElementById('extracted-languages-stat');
-        if (validStat) validStat.textContent = `Confirmed reviews: ${selectedCount} / ${count}`;
         if (screenshotStat) screenshotStat.textContent = `Screenshots: ${screenshotFiles.length}`;
         const duplicateStat = document.getElementById('extracted-duplicates-stat');
         if (duplicateStat) duplicateStat.textContent = `Duplicates removed: ${extractedDuplicatesRemoved}`;
@@ -1654,15 +1759,15 @@ const renderExtractedReviews = () => {
         card.innerHTML = `
             <div class="scan-review-card-controls">
                 <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                    <label class="flex items-center gap-1.5 text-[10px] text-gray-400 shrink-0" title="Include this review in analysis">
-                        <input type="checkbox" ${rev.selected !== false ? 'checked' : ''} onchange="toggleExtractedReview(${idx}, this.checked)" class="accent-cyan-400">
-                        <span>Include</span>
+                    <label class="flex items-center gap-1.5 text-[10px] text-gray-400 shrink-0" title="Confirm this review for analysis">
+                        <input id="extracted-confirm-${idx}" type="checkbox" ${rev.selected === true && reviewCanBeConfirmed(rev) ? 'checked' : ''} onchange="toggleExtractedReview(${idx}, this.checked)" class="accent-cyan-400">
+                        <span>Confirm</span>
                     </label>
                     <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-cyan-400/20 text-cyan-300 text-[10px] font-bold">#${idx + 1}</span>
                     <input type="text" 
                            value="${escapeHtml(rev.author || 'Anonymous')}" 
                            placeholder="Author" 
-                           onchange="updateExtractedReviewAuthor(${idx}, this.value)"
+                           oninput="updateExtractedReviewAuthor(${idx}, this.value)"
                            class="scan-review-author-input">
                     <select onchange="updateExtractedReviewRating(${idx}, this.value)" 
                             class="scan-review-rating-select">
@@ -1712,6 +1817,7 @@ const renderExtractedReviews = () => {
 };
 
 const addManualReviewCard = () => {
+    cancelQueuedScreenshotAnalysis();
     dismissScreenshotError();
     extractedReviews.push({
         id: 'rev-manual-' + Date.now(),
@@ -1719,7 +1825,7 @@ const addManualReviewCard = () => {
         author: 'Anonymous',
         rating: 5,
         language: 'English',
-        selected: true,
+        selected: false,
         warning: 'Review text must be confirmed by the user.'
     });
     renderExtractedReviews();
@@ -1731,35 +1837,49 @@ const addManualReviewCard = () => {
     }
 };
 
-const updateExtractedReviewText = (idx, text) => {
-    if (extractedReviews[idx]) {
-        extractedReviews[idx].text = text;
-        const analyzeBtn = document.getElementById('btn-analyze-screenshots');
-        const hasSelectedText = extractedReviews.some(r => r.selected !== false && r.text && r.text.trim());
-        if (analyzeBtn) analyzeBtn.disabled = !hasSelectedText || isScreenshotAnalyzing;
-    }
+const updateExtractedReviewField = (idx, field, value) => {
+    const review = extractedReviews[idx];
+    if (!review || review[field] === value) return;
+    cancelQueuedScreenshotAnalysis();
+    review[field] = value;
+    review.selected = false;
+    const confirm = document.getElementById(`extracted-confirm-${idx}`);
+    if (confirm) confirm.checked = false;
+    updateScreenshotReviewControls();
 };
 
+const updateExtractedReviewText = (idx, text) => updateExtractedReviewField(idx, 'text', text);
+
 const toggleExtractedReview = (idx, selected) => {
-    if (!extractedReviews[idx]) return;
-    extractedReviews[idx].selected = Boolean(selected);
-    renderExtractedReviews();
+    const review = extractedReviews[idx];
+    if (!review) return;
+    const confirmed = Boolean(selected) && reviewCanBeConfirmed(review);
+    if (review.selected !== confirmed) cancelQueuedScreenshotAnalysis();
+    review.selected = confirmed;
+    const checkbox = document.getElementById(`extracted-confirm-${idx}`);
+    if (checkbox) checkbox.checked = review.selected;
+    updateScreenshotReviewControls();
 };
 
 const selectAllExtractedReviews = (selected = true) => {
-    extractedReviews.forEach(review => { review.selected = Boolean(selected); });
+    extractedReviews.forEach(review => {
+        const confirmed = Boolean(selected) && reviewCanBeConfirmed(review);
+        if (review.selected !== confirmed) cancelQueuedScreenshotAnalysis();
+        review.selected = confirmed;
+    });
     renderExtractedReviews();
 };
 
 const mergeSelectedExtractedReviews = () => {
     const selectedIndexes = extractedReviews
-        .map((review, index) => review.selected !== false && review.text && review.text.trim() ? index : -1)
+        .map((review, index) => review.selected === true && reviewCanBeConfirmed(review) ? index : -1)
         .filter(index => index >= 0);
     if (selectedIndexes.length < 2) {
         showScreenshotError('Select at least two non-empty review cards before merging them.');
         return;
     }
 
+    cancelQueuedScreenshotAnalysis();
     const firstIndex = selectedIndexes[0];
     const first = extractedReviews[firstIndex];
     const mergedText = selectedIndexes.map(index => extractedReviews[index].text.trim()).join('\n\n');
@@ -1768,7 +1888,8 @@ const mergeSelectedExtractedReviews = () => {
     first.original_text = mergedOriginal;
     first.rating = null;
     first.warning = 'Merged by the user; verify the review boundary before analysis.';
-    first.selected = true;
+    first.screenshotBatch = selectedIndexes.map(index => extractedReviews[index].screenshotBatch).find(Boolean);
+    first.selected = false;
     const selectedSet = new Set(selectedIndexes);
     extractedReviews = extractedReviews.filter((_, index) => index === firstIndex || !selectedSet.has(index));
     renderExtractedReviews();
@@ -1784,13 +1905,14 @@ const splitExtractedReview = (idx) => {
         showScreenshotError('Place the text cursor between two words, then press Split.');
         return;
     }
-    const left = text.slice(0, cursor).trim();
-    const right = text.slice(cursor).trim();
+    const left = validReviewText(text.slice(0, cursor));
+    const right = validReviewText(text.slice(cursor));
     if (!left || !right) {
         showScreenshotError('Both split sections must contain review text.');
         return;
     }
-    const base = { ...review, rating: null, selected: true };
+    cancelQueuedScreenshotAnalysis();
+    const base = { ...review, rating: null, selected: false };
     const first = { ...base, id: `${review.id || 'ocr'}-a`, text: left, original_text: left, warning: 'Split by the user; verify both review boundaries before analysis.' };
     const second = { ...base, id: `${review.id || 'ocr'}-b`, text: right, original_text: right, warning: 'Split by the user; verify both review boundaries before analysis.' };
     extractedReviews.splice(idx, 1, first, second);
@@ -1798,49 +1920,36 @@ const splitExtractedReview = (idx) => {
 };
 
 const updateExtractedReviewAuthor = (idx, author) => {
-    if (extractedReviews[idx]) extractedReviews[idx].author = author.trim() || 'Anonymous';
+    updateExtractedReviewField(idx, 'author', author.trim() || 'Anonymous');
 };
 
 const updateExtractedReviewRating = (idx, rating) => {
     if (!extractedReviews[idx]) return;
     const parsed = parseInt(rating, 10);
-    extractedReviews[idx].rating = Number.isFinite(parsed) && parsed >= 1 && parsed <= 5 ? parsed : null;
+    updateExtractedReviewField(idx, 'rating', Number.isFinite(parsed) && parsed >= 1 && parsed <= 5 ? parsed : null);
 };
 
 const deleteExtractedReview = (idx) => {
     if (idx >= 0 && idx < extractedReviews.length) {
+        cancelQueuedScreenshotAnalysis();
         extractedReviews.splice(idx, 1);
         renderExtractedReviews();
     }
 };
 
 const clearExtractedReviews = () => {
+    const wasExtracting = isOcrExtracting;
+    cancelQueuedScreenshotAnalysis();
+    resetScreenshotOcr();
     extractedReviews = [];
-    extractedDuplicatesRemoved = 0;
-    extractedOcrWarnings = [];
     renderExtractedReviews();
+    if (wasExtracting) updateScreenshotStatusPill('Ready', 'emerald');
 };
 
 const clearAllScreenshotsAndReviews = () => {
-    if (screenshotOcrController) screenshotOcrController.abort();
-    if (screenshotAnalysisController) screenshotAnalysisController.abort();
-    screenshotOcrController = null;
-    screenshotAnalysisController = null;
-    isOcrExtracting = false;
-    isScreenshotAnalyzing = false;
-    screenshotFiles = [];
     extractedReviews = [];
-    extractedDuplicatesRemoved = 0;
-    extractedOcrWarnings = [];
-    screenshotScanResult = null;
-    renderScreenshotPreviews();
-    renderExtractedReviews();
+    clearAllScreenshots();
     dismissScreenshotError();
-    dismissScreenshotWarning();
-    hideOcrProgress();
-    updateScreenshotStatusPill('Ready', 'emerald');
-    const resultPanel = document.getElementById('screenshot-scan-result');
-    if (resultPanel) resultPanel.classList.add('hidden');
 };
 
 const setOcrProgress = (percent, message, subdetail) => {
@@ -1993,69 +2102,72 @@ const openScreenshotFullReport = () => {
     }
 };
 
+const getScreenshotAnalysisTitle = () =>
+    (document.getElementById('screenshot-product-title')?.value || '').trim() || 'Screenshot Review Audit';
+
 const submitScreenshotAnalysis = async () => {
-    const validReviews = extractedReviews.filter(r => r.selected !== false && r.text && r.text.trim());
-    if (!validReviews.length) {
-        showScreenshotError('Please ensure at least one customer review has text before analyzing.');
+    if (isOcrExtracting || isScreenshotAnalyzing) return;
+    const queuedReviews = buildConfirmedScreenshotReviews();
+    if (!queuedReviews.length) {
+        showScreenshotError('Confirm at least one current review before analyzing.');
         return;
     }
 
-    // A new attempt must not leave an older successful result visible while
-    // the request is pending or if this attempt fails/cancels.
-    screenshotScanResult = null;
-    const previousResultPanel = document.getElementById('screenshot-scan-result');
-    if (previousResultPanel) previousResultPanel.classList.add('hidden');
-
-    const analyzeBtn = document.getElementById('btn-analyze-screenshots');
-    const cancelBtn = document.getElementById('btn-cancel-screenshot-processing');
+    resetScreenshotAnalysis();
     const analyzeBtnText = document.getElementById('btn-analyze-screenshots-text');
-    if (analyzeBtn) analyzeBtn.disabled = true;
-    if (cancelBtn) cancelBtn.classList.remove('hidden');
     if (analyzeBtnText) analyzeBtnText.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin inline mr-1"></i> Running AI Analysis…';
     if (window.lucide) lucide.createIcons();
 
     isScreenshotAnalyzing = true;
     const analysisController = new AbortController();
     screenshotAnalysisController = analysisController;
+    isScreenshotAnalysisQueued = true;
+    updateScreenshotReviewControls();
     updateScreenshotStatusPill('Analyzing…', 'cyan');
     dismissScreenshotError();
 
-    const platform = document.getElementById('screenshot-product-platform')?.value || 'auto';
-    const title = document.getElementById('screenshot-product-title')?.value || 'Screenshot Review Audit';
-    const optDuplicates = document.getElementById('screenshot-opt-duplicates')?.checked ?? true;
-    const optExplanations = document.getElementById('screenshot-opt-explanations')?.checked ?? true;
-    const optLanguage = document.getElementById('screenshot-opt-language')?.checked ?? true;
-    const optUncertain = document.getElementById('screenshot-opt-uncertain')?.checked ?? true;
-
     try {
-        const externalId = await stableScreenshotExternalId(validReviews, title.trim() || 'Screenshot Review Audit');
+        let title;
+        let externalId;
+        do {
+            title = getScreenshotAnalysisTitle();
+            externalId = await stableScreenshotExternalId(queuedReviews, title);
+            if (screenshotAnalysisController !== analysisController) return;
+            // The request ID includes the title, so rehash if it changed while waiting.
+        } while (title !== getScreenshotAnalysisTitle());
+
+        // Build the payload from the current confirmed selection after hashing.
+        const reviews = buildConfirmedScreenshotReviews();
+        if (!reviews.length || JSON.stringify(reviews) !== JSON.stringify(queuedReviews)) {
+            showScreenshotError('Reviews changed before analysis. Confirm the current reviews and try again.');
+            updateScreenshotStatusPill('Reviews changed', 'amber');
+            return;
+        }
+
         const payload = {
             url: '',
-            reviews: validReviews.map((r, i) => ({
-                id: r.id || `ocr-${i + 1}`,
-                text: r.text.trim(),
-                author: r.author || 'Anonymous',
-                rating: r.rating ?? null
-            })),
+            reviews,
             metadata: {
-                title: title.trim() || 'Screenshot Review Audit',
+                title,
                 external_id: externalId,
                 screenshot_count: screenshotFiles.length,
                 ocr_candidate_count: extractedReviews.length + extractedDuplicatesRemoved,
-                confirmed_review_count: validReviews.length,
+                confirmed_review_count: reviews.length,
                 ocr_duplicates_removed: extractedDuplicatesRemoved,
                 ocr_warnings: extractedOcrWarnings
             },
             source: 'screenshot_ocr',
             options: {
-                detect_duplicates: optDuplicates,
-                show_explanations: optExplanations,
-                detect_language: optLanguage,
-                include_uncertain: optUncertain
+                detect_duplicates: document.getElementById('screenshot-opt-duplicates')?.checked ?? true,
+                show_explanations: document.getElementById('screenshot-opt-explanations')?.checked ?? true,
+                detect_language: document.getElementById('screenshot-opt-language')?.checked ?? true,
+                include_uncertain: document.getElementById('screenshot-opt-uncertain')?.checked ?? true
             }
         };
 
+        isScreenshotAnalysisQueued = false;
         const result = await EchoTraceAPI.post('scan/manual-reviews', payload, { signal: analysisController.signal });
+        if (screenshotAnalysisController !== analysisController) return;
         if (!result || !result.success) {
             throw new Error(result?.error || 'Analysis could not be completed.');
         }
@@ -2065,21 +2177,23 @@ const submitScreenshotAnalysis = async () => {
         refreshAuditHistoryIfVisible();
         showNotification('Screenshot reviews analyzed successfully!', 'success');
     } catch (err) {
+        if (screenshotAnalysisController !== analysisController) return;
         console.error('[EchoTrace] Screenshot analysis error:', err);
         if (err?.name === 'AbortError') {
-            showScreenshotError('Analysis was cancelled. The server will not display a successful result without a completed AI response.');
+            showScreenshotError('Analysis was cancelled in this browser.');
             updateScreenshotStatusPill('Analysis cancelled', 'amber');
         } else {
             showScreenshotError(err.message || 'AI analysis failed. Please verify the AI service is running.');
             updateScreenshotStatusPill('Error', 'amber');
         }
     } finally {
-        isScreenshotAnalyzing = false;
-        screenshotAnalysisController = null;
-        if (analyzeBtn) analyzeBtn.disabled = false;
-        if (cancelBtn) cancelBtn.classList.add('hidden');
-        if (analyzeBtnText) analyzeBtnText.textContent = 'Analyze Reviews with AI';
-        if (window.lucide) lucide.createIcons();
+        if (screenshotAnalysisController === analysisController) {
+            isScreenshotAnalysisQueued = false;
+            isScreenshotAnalyzing = false;
+            screenshotAnalysisController = null;
+            updateScreenshotReviewControls();
+            if (analyzeBtnText) analyzeBtnText.textContent = 'Analyze Reviews with AI';
+        }
     }
 };
 
@@ -2122,18 +2236,18 @@ const requestScreenshotExtraction = () => {
  * verifies and submits review text.
  */
 const runOcrExtractionPipeline = async (files) => {
-    if (isOcrExtracting) return;
-    if (!Array.isArray(files) || !files.length) {
+    if (isOcrExtracting || isScreenshotAnalyzing) return;
+    if (files !== screenshotFiles || !files.length) {
         showScreenshotError('Choose at least one screenshot before extracting reviews.');
         return;
     }
 
+    resetScreenshotOcr();
+    resetScreenshotAnalysis();
+    const ocrController = new AbortController();
+    screenshotOcrController = ocrController;
     isOcrExtracting = true;
-    screenshotOcrController = new AbortController();
-    const extractBtn = document.getElementById('btn-extract-screenshots');
-    const cancelBtn = document.getElementById('btn-cancel-screenshot-processing');
-    if (extractBtn) extractBtn.disabled = true;
-    if (cancelBtn) cancelBtn.classList.remove('hidden');
+    renderExtractedReviews();
     dismissScreenshotError();
     setOcrProgress(10, 'Validating screenshots...', 'Checking file type, size, and image dimensions.');
     updateScreenshotStatusPill('Preparing OCR...', 'cyan');
@@ -2145,13 +2259,14 @@ const runOcrExtractionPipeline = async (files) => {
         form.append('title', document.getElementById('screenshot-product-title')?.value || 'Screenshot Review Audit');
 
         setOcrProgress(30, 'Extracting review text...', 'The server is running bounded open-source OCR.');
-        const result = await EchoTraceAPI.upload('scan/screenshot-ocr', form, { signal: screenshotOcrController.signal });
+        const result = await EchoTraceAPI.upload('scan/screenshot-ocr', form, { signal: ocrController.signal });
+        if (screenshotOcrController !== ocrController || files !== screenshotFiles) return;
         const candidates = Array.isArray(result?.candidates) ? result.candidates : [];
         if (!result?.success || !candidates.length) {
             throw new Error(result?.error || 'No customer review text was detected. Nothing was saved.');
         }
 
-        extractedReviews = candidates.map((review, index) => ({
+        const freshReviews = candidates.map((review, index) => ({
             id: review.id || `ocr-${index + 1}`,
             text: String(review.text || ''),
             original_text: String(review.original_text || review.text || ''),
@@ -2159,9 +2274,14 @@ const runOcrExtractionPipeline = async (files) => {
             rating: review.rating ?? null,
             language: review.language || 'English',
             confidence: review.confidence,
-            warning: review.warning || 'Review boundaries are heuristic; verify this text before analysis.',
-            selected: true
-        })).filter(review => review.text.trim());
+            warning: review.warning || 'Review boundaries are estimated. Check the extracted text against the screenshot before analysis.',
+            screenshotBatch: files,
+            selected: false
+        })).filter(review => validReviewText(review.text));
+        if (!freshReviews.length) {
+            throw new Error('No customer review text was detected. Nothing was saved.');
+        }
+        extractedReviews.push(...freshReviews);
         extractedDuplicatesRemoved = Number(result.duplicates_removed || 0);
         extractedOcrWarnings = Array.isArray(result.warnings) ? result.warnings : [];
 
@@ -2176,16 +2296,15 @@ const runOcrExtractionPipeline = async (files) => {
             extractedOcrWarnings.push('Marketplace could not be identified confidently from the screenshot. Verify the platform before analysis.');
         }
 
-        if (!extractedReviews.length) {
-            throw new Error('No customer review text was detected. Nothing was saved.');
-        }
         renderExtractedReviews();
-        setOcrProgress(100, 'OCR extraction complete', `${extractedReviews.length} review candidate${extractedReviews.length === 1 ? '' : 's'} require verification.`);
         updateScreenshotStatusPill('Reviews extracted', 'emerald');
         if (extractedOcrWarnings.length) {
             showScreenshotWarning(extractedOcrWarnings.join(' '));
         }
     } catch (error) {
+        if (screenshotOcrController !== ocrController) return;
+        resetScreenshotOcr();
+        renderExtractedReviews();
         if (error?.name === 'AbortError') {
             updateScreenshotStatusPill('OCR cancelled', 'amber');
             showScreenshotError('OCR extraction was cancelled. No review text was extracted or saved.');
@@ -2194,35 +2313,22 @@ const runOcrExtractionPipeline = async (files) => {
             updateScreenshotStatusPill('OCR unavailable', 'amber');
             showScreenshotError(error?.message || 'OCR extraction failed. No review text was extracted or saved.');
         }
-        hideOcrProgress();
     } finally {
-        isOcrExtracting = false;
-        screenshotOcrController = null;
-        // Every terminal OCR outcome must clear the progress UI, including
-        // successful responses. The result panel remains available for review.
-        hideOcrProgress();
-        if (extractBtn) extractBtn.disabled = false;
-        if (cancelBtn) cancelBtn.classList.add('hidden');
-        if (window.lucide) lucide.createIcons();
+        if (screenshotOcrController === ocrController) {
+            isOcrExtracting = false;
+            screenshotOcrController = null;
+            hideOcrProgress();
+            updateScreenshotReviewControls();
+        }
     }
 };
 
 const cancelScreenshotProcessing = () => {
-    if (screenshotOcrController) screenshotOcrController.abort();
-    if (screenshotAnalysisController) screenshotAnalysisController.abort();
-    screenshotOcrController = null;
-    screenshotAnalysisController = null;
-    isOcrExtracting = false;
-    isScreenshotAnalyzing = false;
-    hideOcrProgress();
+    if (isOcrExtracting) resetScreenshotOcr();
+    if (isScreenshotAnalyzing) resetScreenshotAnalysis();
+    renderExtractedReviews();
     updateScreenshotStatusPill('Cancelled', 'amber');
-    showScreenshotError('Processing was cancelled. No new analysis result was saved by the browser.');
-    const cancelBtn = document.getElementById('btn-cancel-screenshot-processing');
-    if (cancelBtn) cancelBtn.classList.add('hidden');
-    const extractBtn = document.getElementById('btn-extract-screenshots');
-    if (extractBtn) extractBtn.disabled = false;
-    const analyzeBtn = document.getElementById('btn-analyze-screenshots');
-    if (analyzeBtn) analyzeBtn.disabled = !extractedReviews.some(review => review.selected !== false && review.text && review.text.trim());
+    showScreenshotError('Processing was cancelled in this browser.');
 };
 
 // Global bindings for inline event attributes
@@ -2236,7 +2342,11 @@ window.handleScreenshotFileSelection = handleScreenshotFileSelection;
 window.removeScreenshotFile = removeScreenshotFile;
 window.clearAllScreenshots = clearAllScreenshots;
 window.renderExtractedReviews = renderExtractedReviews;
-window.setExtractedReviews = (reviews) => { extractedReviews = reviews; renderExtractedReviews(); };
+window.setExtractedReviews = (reviews) => {
+    cancelQueuedScreenshotAnalysis();
+    extractedReviews = reviews.map(review => ({ ...review, selected: false }));
+    renderExtractedReviews();
+};
 window.addManualReviewCard = addManualReviewCard;
 window.updateExtractedReviewText = updateExtractedReviewText;
 window.updateExtractedReviewAuthor = updateExtractedReviewAuthor;
@@ -3000,7 +3110,18 @@ const setResultsModalScrollLock = (locked) => {
     document.body.classList.toggle('echotrace-modal-open', Boolean(locked));
 };
 
+const setModalReportExportData = (report) => {
+    loadedReportData = report;
+    for (const id of ['results-view-full-report', 'results-export-excel']) {
+        const button = document.getElementById(id);
+        if (button) button.disabled = !report;
+    }
+};
+
 const closeResultsModal = () => {
+    reportRequestSequence += 1;
+    loadingReportScanId = null;
+    setModalReportExportData(null);
     const modal = document.getElementById('results-modal');
     if (modal) {
         modal.classList.add('hidden');
@@ -3075,6 +3196,8 @@ const openDashboardFullReport = async (scanId) => {
     if (loadingReportScanId === scanId) return;
     loadingReportScanId = scanId;
     const requestId = ++reportRequestSequence;
+    setModalReportExportData(null);
+    loadedReportReviews = [];
     sessionStorage.setItem('echotrace_selected_scan_id', String(scanId));
     const currentRoutePage = (window.location.hash.substring(1) || 'landing').split('?')[0];
     if (!['dashboard', 'audit-history', 'admin'].includes(currentRoutePage)) {
@@ -3090,12 +3213,25 @@ const openDashboardFullReport = async (scanId) => {
     try {
         const res = await EchoTraceAPI.get(`scan/report&scan_id=${encodeURIComponent(scanId)}`);
         if (requestId !== reportRequestSequence) return;
-        if (!res?.success || !res.report) throw new Error(res?.error || 'Report data was not found.');
-        loadedReportReviews = Array.isArray(res.reviews) ? res.reviews : [];
-        loadedReportData = { ...res.report, reviews: loadedReportReviews, metrics: res.metrics || null };
-        showResultsModal({ ...res.report, scan_id: res.report.scan_id || scanId });
+        const report = res?.report;
+        if (!res?.success || !report || typeof report !== 'object' || Array.isArray(report)) {
+            throw new Error(res?.error || 'Report data was not found.');
+        }
+        const returnedScanId = report.scan_id ?? report.scan_history_id;
+        if ((returnedScanId != null && String(returnedScanId) !== scanId) ||
+            (res.reviews != null && !Array.isArray(res.reviews)) ||
+            !resolveReportRisk(report).countsAvailable) {
+            throw new Error('The selected report contains invalid data.');
+        }
+        loadedReportReviews = res.reviews || [];
+        const modalReport = { ...report, scan_id: scanId, reviews: loadedReportReviews, metrics: res.metrics || null };
+        if (showResultsModal(modalReport) && requestId === reportRequestSequence) {
+            setModalReportExportData(modalReport);
+        }
     } catch (error) {
         if (requestId !== reportRequestSequence) return;
+        loadedReportReviews = [];
+        setModalReportExportData(null);
         console.error('[EchoTrace] Failed to open dashboard report:', error);
         showReportModalStatus(error.message || 'Unable to load this report.', true);
     } finally {
@@ -3414,11 +3550,9 @@ const populateReportLanguageFilter = (reviews) => {
 
 const showResultsModal = (report) => {
     const modal = document.getElementById('results-modal');
-    if (!modal) return;
+    if (!modal) return false;
     const scanId = report.scan_id || report.scan_history_id || report.id || '';
     modal.dataset.scanId = scanId;
-    const fullReportButton = document.getElementById('results-view-full-report');
-    if (fullReportButton) fullReportButton.disabled = !loadedReportData;
     const status = document.getElementById('modal-report-status');
     if (status) status.classList.add('hidden');
     document.getElementById('modal-report-content')?.classList.remove('hidden');
@@ -3481,7 +3615,7 @@ const showResultsModal = (report) => {
     // Fake vs Genuine
     const reviews = loadedReportReviews || [];
     const analyzedReviews = reviews.filter(reviewHasStoredAnalysis);
-    const reportMetrics = loadedReportData?.metrics || {};
+    const reportMetrics = report.metrics || {};
     renderReportDashboardMetrics(report, reviews, reportMetrics);
     populateReportLanguageFilter(reviews);
 
@@ -3575,41 +3709,221 @@ const showResultsModal = (report) => {
     if (typeof lucide !== 'undefined') {
         lucide.createIcons();
     }
+    modal.setAttribute('aria-busy', 'false');
+    return true;
 };
 
-const loadReportData = async (scanId) => {
-    try {
-        console.log("[EchoTrace] Loading report for scan ID:", scanId);
-        // Use & since base already has ?route=
-        const res = await EchoTraceAPI.get(`scan/report&scan_id=${scanId}`);
-        console.log("[EchoTrace] Report response:", res);
+let reportLoadSequence = 0;
+let fullReportExportData = null;
 
-        if (res && res.success && res.report) {
-            loadedReportReviews = res.reviews || [];
-            loadedReportData = res;
-            renderReportView(res);
-        } else {
-            console.warn("[EchoTrace] Report not found for scan:", scanId, res ? res.error : 'Unknown error');
-            const titleEl = document.getElementById('report-title');
-            if (titleEl) titleEl.textContent = "Report Not Found";
-            const metaEl = document.getElementById('report-meta');
-            if (metaEl) metaEl.textContent = (res && res.error) ? res.error : "Audit data not found for scan ID " + scanId;
-        }
-    } catch (e) {
-        console.error("Failed to load report", e);
-        const titleEl = document.getElementById('report-title');
-        if (titleEl) titleEl.textContent = "Error Loading Report";
-        const metaEl = document.getElementById('report-meta');
-        if (metaEl) metaEl.textContent = e.message || "Failed to communicate with report API.";
+const setFullReportExportData = (report) => {
+    fullReportExportData = report;
+    for (const id of ['report-export-pdf', 'report-export-excel']) {
+        const button = document.getElementById(id);
+        if (button) button.disabled = !report;
     }
 };
 
+const resetReportSynthesis = (loading = true) => {
+    const badge = document.getElementById('report-rag-risk-badge');
+    if (badge) {
+        badge.textContent = loading ? 'REVIEW-SAMPLE RISK PENDING' : 'REVIEW-SAMPLE RISK UNAVAILABLE';
+        badge.className = 'px-3 py-1 rounded-full text-xs font-bold border bg-white/5 text-gray-400 border-glassBorder';
+    }
+    const summary = document.getElementById('report-rag-summary-text');
+    if (summary) summary.textContent = loading ? 'Loading grounded policy synthesis...' : 'Policy synthesis unavailable.';
+    document.getElementById('report-rag-citations')?.replaceChildren();
+};
+
+const resetFullReport = (title, message, loading = false) => {
+    setFullReportExportData(null);
+    loadedReportReviews = [];
+    const content = document.getElementById('report-content');
+    content?.classList.add('hidden');
+
+    for (const [id, value] of Object.entries({
+        'report-title': title,
+        'report-meta': message,
+        'report-prod-title': '',
+        'report-prod-platform': '',
+        'report-prod-rating': '',
+        'report-trust-score-pct': 'N/A',
+        'report-risk-level': loading ? 'CALCULATING' : 'RISK UNAVAILABLE',
+        'report-verdict': '',
+        'report-quality': '',
+        'report-genuine-summary': '',
+        'report-ocr-details': ''
+    })) {
+        const element = document.getElementById(id);
+        if (element) element.textContent = value;
+    }
+    content?.querySelectorAll('[id^="report-summary-"]').forEach(element => { element.textContent = ''; });
+    for (const id of ['report-reviews-list', 'report-reviews-table-body', 'report-strengths', 'report-weaknesses']) {
+        document.getElementById(id)?.replaceChildren();
+    }
+    const productLink = document.getElementById('report-prod-url');
+    if (productLink) productLink.href = '#';
+    setReportProductImage(document.getElementById('report-prod-img'), null);
+    resetReportSynthesis(loading);
+};
+
+const loadReportData = async (scanId) => {
+    const loadSequence = ++reportLoadSequence;
+    resetFullReport('Loading report', 'Retrieving the selected audit report.', true);
+    try {
+        console.log("[EchoTrace] Loading report for scan ID:", scanId);
+        // Use & since base already has ?route=
+        const res = await EchoTraceAPI.get(`scan/report&scan_id=${encodeURIComponent(scanId)}`);
+        if (loadSequence !== reportLoadSequence) return;
+        console.log("[EchoTrace] Report response:", res);
+
+        if (res?.success && res.report && typeof res.report === 'object' && !Array.isArray(res.report)) {
+            renderReportView(res);
+        } else {
+            resetFullReport('Report Not Found', res?.error || 'The selected audit report is unavailable.');
+        }
+    } catch (e) {
+        if (loadSequence !== reportLoadSequence) return;
+        console.error("Failed to load report", e);
+        resetFullReport('Report Unavailable', 'The selected report could not be loaded.');
+    }
+};
+
+// Saved synthesis stays plain text. Normalize only the text used for claim detection.
+const normalizeSynthesisClaim = (text) => text.normalize('NFKC')
+    .replace(/&amp;/gi, '&')
+    .replace(/&(nbsp|ensp|emsp|thinsp|ndash|mdash|hyphen|colon|lt|gt|percnt|zerowidthspace|zwnj|zwj|lrm|rlm|shy|wordjoiner|#x[0-9a-f]+|#[0-9]+);/gi, (_, entity) => {
+        const key = entity.toLowerCase();
+        if (key === 'lt') return '<';
+        if (key === 'gt') return '>';
+        if (key === 'percnt') return '%';
+        if (!key.startsWith('#')) return ' ';
+        const codePoint = key.startsWith('#x') ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+        return codePoint <= 0x10FFFF ? String.fromCodePoint(codePoint) : ' ';
+    })
+    .replace(/<!--[\s\S]*?-->|<\/?(?:b|strong|i|em|u|s|span|mark|code|br|p|div)\b[^<>]*>/gi, ' ')
+    .replace(/%/g, ' percent ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+const formatSavedReportSynthesis = (text) => {
+    const clauses = text.split(/([.!?](?=\s|$)|(?<!&[#a-z0-9]{1,32})[;:](?=\s|$)|[ \t]*[\u2013\u2014][ \t]*|[ \t]+-[ \t]+|\r?\n(?:[ \t]*\r?\n)+|,?[ \t]+(?:and|but|while|yet|although)[ \t]+|,[ \t]+)/i);
+    const evidenceQualifier = /\bno (?:evidence|proof)(?: whatsoever)?(?: (?:was|were|has been|had been|could be) (?:found|identified|provided|presented|established|shown))?$/i;
+    const uncertainVerb = /\b(?:cannot|can t|could not|couldn t|not|never|unable to) (?:say|claim|confirm|verify|prove|show|guarantee)$/i;
+    // Keep punctuated badges and qualifiers with their claim. Other clauses
+    // on either side of a separator are still checked independently.
+    for (let index = 1; index < clauses.length - 1; index += 2) {
+        if (!/^[ \t]*[;:,\u2013\u2014-][ \t]*$/.test(clauses[index])) continue;
+        const before = normalizeSynthesisClaim(clauses[index - 1]);
+        const after = normalizeSynthesisClaim(clauses[index + 1]);
+        const splitBadge =
+            (/\b(?:verified|confirmed|guaranteed|proven|certified)$/i.test(before) && /^authentic(?: product)?$/i.test(after)) ||
+            (/\bauthenticity$/i.test(before) && /^(?:verified|confirmed|guaranteed|proven|certified)$/i.test(after));
+        const splitQualifier = /^that\b/i.test(after) &&
+            (evidenceQualifier.test(before) || uncertainVerb.test(before));
+        if (splitBadge || splitQualifier) {
+            clauses.splice(index - 1, 3, clauses.slice(index - 1, index + 2).join(''));
+            index -= 2;
+        }
+    }
+
+    for (let index = 0; index < clauses.length; index += 2) {
+        const clause = clauses[index];
+        const normalized = normalizeSynthesisClaim(clause);
+        const unsupported = /\b(?:(?:verified|confirmed|guaranteed|proven|certified) (?:as )?authentic|(?:100 percent|completely|fully|undoubtedly) authentic|authenticity (?:is |was |has been )?(?:100 percent )?(?:verified|confirmed|guaranteed|proven|certified)|(?:guarantees?|proves?|certifies) (?:the |this )?(?:product )?authenticity)\b/i;
+        const guaranteedGenuineProduct = /\b(?:product|item) (?:is|was) (?:verified|confirmed|guaranteed|proven|certified|100 percent) (?:as )?genuine\b/i;
+        const claim = unsupported.exec(normalized) || guaranteedGenuineProduct.exec(normalized);
+        if (!claim) continue;
+
+        const beforeClaim = normalized.slice(0, claim.index).trimEnd();
+        const afterClaim = normalized.slice(claim.index + claim[0].length).trimStart();
+        const qualified = /\b(?:not|never|cannot|can t|couldn t|unable to|no proof|no guarantee|no evidence)(?: (?:say|claim|confirm|verify|prove|show|guarantee|of|that|the|this|product|item|is|was)){0,8}$/i;
+        if (qualified.test(beforeClaim) || /^(?:is not|was not|cannot be)\b/i.test(afterClaim)) continue;
+
+        // A "that" complement can have its own subject or a coordinated
+        // "or that" alternative without leaving the uncertainty's scope.
+        const dependentClause = /\bthat(?: (.+))?$/i.exec(beforeClaim);
+        if (dependentClause) {
+            // Look across a paired-dash aside only for a clause starting with "that".
+            // Leave the aside and the surrounding clauses intact in the output.
+            const afterPairedAside = dependentClause.index === 0 && index >= 4 &&
+                /^[-\u2013\u2014]$/.test(clauses[index - 1].trim()) &&
+                clauses[index - 3].trim() === clauses[index - 1].trim();
+            const qualifier = afterPairedAside
+                ? normalizeSynthesisClaim(clauses[index - 4])
+                : beforeClaim.slice(0, dependentClause.index).trimEnd();
+            const dependentSubject = (dependentClause[1] || '').split(/\bor that\b/i).at(-1).trim();
+            const subjectAndVerb = /^(?:(?!(?:is|are|was|were|has|have|had|and|or|but)\b)[\p{L}\p{N}]+ ){1,8}(?:is|are|was|were)$/iu;
+            if ((evidenceQualifier.test(qualifier) || uncertainVerb.test(qualifier)) &&
+                (!dependentSubject || subjectAndVerb.test(dependentSubject))) continue;
+        }
+
+        const joinsPrevious = index > 0 && /^(?:[ \t,]*(?:and|but|while|yet|although)\b|,[ \t]*$)/i.test(clauses[index - 1]);
+        const replacement = joinsPrevious
+            ? 'the assessment covers only the submitted review sample'
+            : 'The assessment covers only the submitted review sample';
+        clauses[index] = clause.replace(/\S[\s\S]*\S|\S/, replacement);
+    }
+    return clauses.join('');
+};
+
+const parseReportCount = (value) => {
+    const count = typeof value === 'string' && value.length && !/[^0-9]/.test(value) ? Number(value) : value;
+    return Number.isSafeInteger(count) && count >= 0 ? count : null;
+};
+
+const resolveReportRisk = (report) => {
+    const reportGenuine = parseReportCount(report.genuine_count);
+    const reportSuspicious = parseReportCount(report.fake_count);
+    const qualifyingCount = reportGenuine + reportSuspicious;
+    const countsAvailable = reportGenuine !== null && reportSuspicious !== null && Number.isSafeInteger(qualifyingCount);
+    const trustScore = countsAvailable && qualifyingCount > 0 ? (reportGenuine / qualifyingCount) * 100 : null;
+
+    let riskLevel = 'RISK UNAVAILABLE';
+    let sampleRisk = 'REVIEW-SAMPLE RISK UNAVAILABLE';
+    let riskTextColor = 'text-gray-400';
+    let riskBadgeColors = 'bg-white/5 border-glassBorder';
+    let verdictText = 'There are no reliable review counts for calculating a trust score for this sample.';
+    if (trustScore === null && countsAvailable) {
+        riskLevel = 'NOT EVALUATED';
+        sampleRisk = 'INSUFFICIENT REVIEW EVIDENCE';
+        verdictText = 'Not evaluated: uncertain reviews are excluded from the trust-score denominator.';
+    } else if (trustScore !== null) {
+        if (trustScore >= 80) {
+            riskLevel = 'LOW RISK';
+            sampleRisk = 'LOWER REVIEW-SAMPLE RISK';
+            riskTextColor = 'text-emerald-400';
+            riskBadgeColors = 'bg-emerald-500/10 border-emerald-500/30';
+            verdictText = 'The analyzed review sample had relatively few model flags.';
+        } else if (trustScore >= 50) {
+            riskLevel = 'MEDIUM RISK';
+            sampleRisk = 'MODERATE REVIEW-SAMPLE RISK';
+            riskTextColor = 'text-amber-400';
+            riskBadgeColors = 'bg-amber-500/10 border-amber-500/30';
+            verdictText = 'Some reviews in the analyzed sample were flagged by the model.';
+        } else {
+            riskLevel = 'HIGH RISK';
+            sampleRisk = 'HIGHER REVIEW-SAMPLE RISK';
+            riskTextColor = 'text-rose-400';
+            riskBadgeColors = 'bg-rose-500/10 border-rose-500/30';
+            verdictText = 'A substantial portion of the analyzed review sample was flagged by the model.';
+        }
+    }
+    let scoreLabel = trustScore === null ? 'N/A' : trustScore.toFixed(2) + '%';
+    // Keep a score just below a cutoff visually below it after formatting.
+    if (trustScore !== null && trustScore < 80 && scoreLabel === '80.00%') scoreLabel = '79.99%';
+    if (trustScore !== null && trustScore < 50 && scoreLabel === '50.00%') scoreLabel = '49.99%';
+    return {
+        countsAvailable, reportGenuine, reportSuspicious, trustScore, scoreLabel,
+        riskLevel, sampleRisk, riskTextColor, riskBadgeColors, verdictText
+    };
+};
+
 const renderReportView = (data) => {
+    resetReportSynthesis();
     try {
         const report = data.report;
-        loadedReportReviews = data.reviews || [];
-        // Cache full report data for export
-        loadedReportData = { ...report, reviews: data.reviews, metrics: data.metrics || null };
+        loadedReportReviews = Array.isArray(data.reviews) ? data.reviews : [];
 
         // Helper for safe element text/attr setting
         const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -3640,33 +3954,16 @@ const renderReportView = (data) => {
         // Summary of Genuine Reviews Display
         setText('report-genuine-summary', report.genuine_summary || 'No summary available.');
 
-        const reportGenuine = Number(report.genuine_count || 0);
-        const reportSuspicious = Number(report.fake_count || 0);
-        const reportTrustDenominator = reportGenuine + reportSuspicious;
-        const trustScore = reportTrustDenominator > 0
-            ? (reportGenuine / reportTrustDenominator) * 100
-            : null;
-        const scorePctEl = document.getElementById('report-trust-score-pct');
-        if (scorePctEl) scorePctEl.textContent = trustScore === null ? 'N/A' : `${trustScore.toFixed(1)}%`;
+        const {
+            countsAvailable, reportGenuine, reportSuspicious, trustScore, scoreLabel,
+            riskLevel, sampleRisk, riskTextColor, riskBadgeColors, verdictText
+        } = resolveReportRisk(report);
+        setText('report-trust-score-pct', scoreLabel);
 
-        const riskLevel = trustScore === null ? 'NOT EVALUATED' : (report.risk_level || 'Low Risk').toUpperCase();
         const riskEl = document.getElementById('report-risk-level');
-        let verdictText = '';
         if (riskEl) {
             riskEl.textContent = riskLevel;
-            if (trustScore === null) {
-                riskEl.className = "text-[10px] text-gray-400 font-bold uppercase tracking-wider mt-1";
-                verdictText = "Not evaluated: uncertain reviews are excluded from the trust-score denominator.";
-            } else if (riskLevel.includes('LOW')) {
-                riskEl.className = "text-[10px] text-emerald-400 font-bold uppercase tracking-wider mt-1";
-                verdictText = "The reviews profile looks highly genuine. The rating represents real sentiment.";
-            } else if (riskLevel.includes('MEDIUM') || riskLevel.includes('MODERATE')) {
-                riskEl.className = "text-[10px] text-amber-400 font-bold uppercase tracking-wider mt-1";
-                verdictText = "Moderate suspicious profiles detected (duplications/spam phrasing). Evaluate reviews carefully.";
-            } else {
-                riskEl.className = "text-[10px] text-rose-400 font-bold uppercase tracking-wider mt-1";
-                verdictText = "High quantity of duplicate, toxic, or AI-generated reviews detected. Exercise strong caution.";
-            }
+            riskEl.className = `text-[10px] ${riskTextColor} font-bold uppercase tracking-wider mt-1`;
         }
         setText('report-verdict', verdictText);
 
@@ -3674,9 +3971,9 @@ const renderReportView = (data) => {
         const reportAnalyzed = Number(reportMetrics.analyzed_count ?? loadedReportReviews.filter(reviewHasStoredAnalysis).length);
         setText('report-summary-total', reportAnalyzed);
         setText('report-summary-confirmed', reportMetrics.confirmed_review_count ?? report.scan_metadata?.confirmed_review_count ?? reportAnalyzed);
-        setText('report-summary-genuine', Number(reportMetrics.likely_genuine_count ?? report.genuine_count ?? 0));
-        setText('report-summary-fake', Number(reportMetrics.potentially_fake_count ?? report.fake_count ?? 0));
-        setText('report-summary-uncertain', Number(reportMetrics.uncertain_count ?? report.uncertain_count ?? 0));
+        setText('report-summary-genuine', parseReportCount(reportMetrics.likely_genuine_count ?? report.genuine_count) ?? 'Not available');
+        setText('report-summary-fake', parseReportCount(reportMetrics.potentially_fake_count ?? report.fake_count) ?? 'Not available');
+        setText('report-summary-uncertain', parseReportCount(reportMetrics.uncertain_count ?? report.uncertain_count) ?? 'Not available');
         const reportCoverage = Number(reportMetrics.analysis_coverage_percent);
         setText('report-summary-coverage', Number.isFinite(reportCoverage) ? `${reportCoverage.toFixed(1)}%` : 'Not available');
         setText('report-summary-source', formatReportSource(report.review_source));
@@ -3701,10 +3998,19 @@ const renderReportView = (data) => {
             }
         }
 
-        // Render Doughnut Chart
-        const fakeCount = parseInt(report.fake_count || 0);
-        const genuineCount = parseInt(report.genuine_count || 0);
-        EchoTraceCharts.renderReportCharts(fakeCount, genuineCount);
+        document.getElementById('report-content')?.classList.remove('hidden');
+        const chartCanvas = document.getElementById('reportTrustChart');
+        if (chartCanvas) {
+            chartCanvas.hidden = typeof Chart === 'undefined';
+            if (!chartCanvas.hidden) {
+                try {
+                    EchoTraceCharts.renderReportCharts(countsAvailable ? reportSuspicious : 0, countsAvailable ? reportGenuine : 0);
+                } catch (error) {
+                    chartCanvas.hidden = true;
+                    console.warn('The report chart could not be displayed.', error);
+                }
+            }
+        }
 
         // Render Strengths/Weaknesses safely
         const strengthsUl = document.getElementById('report-strengths');
@@ -3735,50 +4041,43 @@ const renderReportView = (data) => {
         const ragBadgeEl = document.getElementById('report-rag-risk-badge');
         const ragCitationsEl = document.getElementById('report-rag-citations');
 
+        if (ragBadgeEl) {
+            ragBadgeEl.textContent = sampleRisk;
+            ragBadgeEl.className = `px-3 py-1 rounded-full text-xs font-bold border ${riskTextColor} ${riskBadgeColors}`;
+        }
+
         if (ragSummaryTextEl) {
-            if (ragSynth && ragSynth.rag_executive_summary) {
-                ragSummaryTextEl.textContent = ragSynth.rag_executive_summary;
+            const synthesis = ragSynth?.rag_executive_summary;
+            if (typeof synthesis === 'string' && synthesis.trim()) {
+                ragSummaryTextEl.textContent = formatSavedReportSynthesis(synthesis);
 
-                if (ragBadgeEl) {
-                    const statusText = ragSynth.status || (trustScore >= 80 ? 'VERIFIED AUTHENTIC' : 'HIGH MANIPULATION WARNING');
-                    ragBadgeEl.textContent = statusText;
-                    if (trustScore >= 80) {
-                        ragBadgeEl.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30';
-                    } else if (trustScore >= 60) {
-                        ragBadgeEl.className = 'px-3 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30';
-                    } else {
-                        ragBadgeEl.className = 'px-3 py-1 rounded-full text-xs font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30';
-                    }
-                }
-
-                if (ragCitationsEl) {
+                const citations = ragSynth.policy_grounding_citations;
+                if (ragCitationsEl && Array.isArray(citations) && citations.length) {
                     ragCitationsEl.innerHTML = '<span class="text-gray-400 text-xs font-semibold mr-2">Policy Citations:</span>';
-                    const citations = ragSynth.policy_grounding_citations || [];
-                    if (citations.length > 0) {
-                        citations.forEach(c => {
-                            const tag = document.createElement('span');
-                            tag.className = 'bg-emerald-500/10 text-emerald-300 text-[10px] font-semibold px-2.5 py-1 rounded-lg border border-emerald-500/20 flex items-center space-x-1';
-                            const icon = document.createElement('i');
-                            icon.dataset.lucide = 'book-open';
-                            icon.className = 'w-3 h-3 text-emerald-400';
-                            const title = document.createElement('span');
-                            title.textContent = String(c?.title || 'Untitled source');
-                            tag.append(icon, title);
-                            ragCitationsEl.appendChild(tag);
-                        });
-                    } else {
-                        ragCitationsEl.innerHTML += '<span class="text-gray-500 text-xs italic">FTC 16 CFR Part 255 & E-Commerce Guidelines</span>';
-                    }
+                    citations.forEach(c => {
+                        const tag = document.createElement('span');
+                        tag.className = 'bg-emerald-500/10 text-emerald-300 text-[10px] font-semibold px-2.5 py-1 rounded-lg border border-emerald-500/20 flex items-center gap-1';
+                        const icon = document.createElement('i');
+                        icon.dataset.lucide = 'book-open';
+                        icon.className = 'w-3 h-3 text-emerald-400';
+                        const title = document.createElement('span');
+                        title.textContent = String(c?.title || 'Untitled source');
+                        tag.append(icon, title);
+                        ragCitationsEl.appendChild(tag);
+                    });
                 }
             } else {
-                ragSummaryTextEl.textContent = `EchoTrace RAG Policy Audit: Analysis for '${report.product_title}' indicates a Trust Score of ${trustScore.toFixed(1)}%. Audit results cross-referenced against FTC guidelines and platform conduct rules.`;
-                if (ragBadgeEl) ragBadgeEl.textContent = trustScore >= 80 ? 'LOW RISK AUDIT' : 'POLICY CAUTION';
+                ragSummaryTextEl.textContent = trustScore === null
+                    ? (countsAvailable ? 'There is insufficient review evidence to calculate a trust score for this sample.' : verdictText)
+                    : `The analyzed review sample for '${report.product_title}' has a trust score of ${scoreLabel}.`;
             }
         }
 
         // Populate reviews list
         populateReportReviews(loadedReportReviews);
+        setFullReportExportData(countsAvailable ? { ...report, reviews: loadedReportReviews } : null);
     } catch (err) {
+        resetFullReport('Report Unavailable', 'The selected report could not be displayed.');
         console.error('Failed to render report view:', err);
     }
 };
@@ -3973,13 +4272,26 @@ const reportReviewCorrection = async (reviewId, correctionLabel) => {
     }
 };
 
-const exportReport = async (format) => {
-    if (!loadedReportData) {
+const exportFullReport = (format) => exportReport(format, fullReportExportData);
+
+const exportModalReport = (format) => {
+    const scanId = document.getElementById('results-modal')?.dataset.scanId;
+    const report = !loadingReportScanId && loadedReportData?.scan_id === scanId ? loadedReportData : null;
+    return exportReport(format, report);
+};
+
+const exportReport = async (format, report) => {
+    if (!report) {
         alert('No report data loaded to export.');
         return;
     }
     try {
         if (format === 'pdf') {
+            const { countsAvailable, scoreLabel, riskLevel } = resolveReportRisk(report);
+            if (!countsAvailable) {
+                alert('The report has invalid review counts and cannot be exported as PDF.');
+                return;
+            }
             const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, character => ({
                 '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
             })[character]);
@@ -3990,17 +4302,13 @@ const exportReport = async (format) => {
             // Basic styles for PDF
             doc.write('<style>body{font-family:Arial,sans-serif;padding:20px;}h1{font-size:24px;margin-bottom:10px;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #ddd;padding:8px;text-align:left;}</style>');
             doc.write('</head><body>');
-            doc.write(`<h1>${escapeHtml(loadedReportData.product_title)}</h1>`);
-            doc.write(`<p>Platform: ${escapeHtml(loadedReportData.platform)}</p>`);
-            const exportGenuine = Number(loadedReportData.genuine_count || 0);
-            const exportSuspicious = Number(loadedReportData.fake_count || 0);
-            const exportDenominator = exportGenuine + exportSuspicious;
-            const exportTrust = exportDenominator > 0 ? `${((exportGenuine / exportDenominator) * 100).toFixed(1)}%` : 'N/A';
-            doc.write(`<p>Trust Score: ${escapeHtml(exportTrust)} (submitted review sample)</p>`);
-            doc.write(`<p>Risk Level: ${escapeHtml(loadedReportData.risk_level)}</p>`);
+            doc.write(`<h1>${escapeHtml(report.product_title)}</h1>`);
+            doc.write(`<p>Platform: ${escapeHtml(report.platform)}</p>`);
+            doc.write(`<p>Trust Score: ${escapeHtml(scoreLabel)} (submitted review sample)</p>`);
+            doc.write(`<p>Risk Level: ${escapeHtml(riskLevel)}</p>`);
             doc.write('<h2>Reviews</h2>');
             doc.write('<table><thead><tr><th>No.</th><th>Rating</th><th>Review Text</th><th>Classification</th><th>Confidence</th></tr></thead><tbody>');
-            loadedReportData.reviews.forEach((r, index) => {
+            report.reviews.forEach((r, index) => {
                 const classification = reviewHasStoredAnalysis(r) ? getStoredReviewStatus(r).label : 'Analysis Incomplete';
                 const score = getValidFakeProbability(r);
                 doc.write(`<tr><td>${index + 1}</td><td>${escapeHtml(r.rating ?? 'Not available')}</td><td>${escapeHtml(r.review_text)}</td><td>${escapeHtml(classification)}</td><td>${score === null ? 'Not provided' : `${score.toFixed(1)}% fake probability`}</td></tr>`);
@@ -4013,7 +4321,7 @@ const exportReport = async (format) => {
         } else if (format === 'excel') {
             // Generate CSV content
             const headers = ['No.', 'Rating', 'Review Text', 'Classification', 'Fake Probability', 'Analysis Details', 'Sentiment', 'Intent'];
-            const rows = loadedReportData.reviews.map((r, index) => {
+            const rows = report.reviews.map((r, index) => {
                 const classification = reviewHasStoredAnalysis(r) ? getStoredReviewStatus(r).label : 'Analysis Incomplete';
                 const score = getValidFakeProbability(r);
                 return [index + 1, r.rating ?? '', String(r.review_text || '').replace(/\n/g, ' '), classification, score === null ? '' : score, getStoredAnalysisDetails(r).join(' | '), r.sentiment || '', r.intent || ''];
@@ -4023,7 +4331,7 @@ const exportReport = async (format) => {
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.setAttribute('href', url);
-            link.setAttribute('download', `${String(loadedReportData.product_title || 'EchoTrace').replace(/\s+/g, '_')}_report.csv`);
+            link.setAttribute('download', `${String(report.product_title || 'EchoTrace').replace(/\s+/g, '_')}_report.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
@@ -4132,6 +4440,9 @@ const startNotificationPolling = () => {
 let activeAdminTab = 'dashboard';
 let adminAnalyticsCharts = {};
 const switchAdminTab = (tabName) => {
+    if (tabName === 'billing' && (!EchoTraceAuth.isAuthenticated() || !EchoTraceAuth.isAdmin())) return;
+    if (tabName !== 'billing') EchoTraceAdminBilling.leave();
+
     // Hide all tab content panels
     document.querySelectorAll('.admin-tab-content').forEach(el => el.classList.add('hidden'));
 
@@ -4143,16 +4454,12 @@ const switchAdminTab = (tabName) => {
         console.warn(`[switchAdminTab] No content div found for tab: ${tabName}`);
     }
 
-    // Reset all tab button styles
-    document.querySelectorAll('[id$="-btn"][id^="tab-"]').forEach(btn => {
-        btn.className = "py-2 border-b-2 border-transparent text-gray-400 hover:text-white transition-all";
+    document.querySelectorAll('#view-admin [role="tab"]').forEach(btn => {
+        const selected = btn.id === `tab-${tabName}-btn`;
+        btn.setAttribute('aria-selected', String(selected));
+        for (const token of ['border-emeraldGreen', 'text-white', 'font-semibold']) btn.classList.toggle(token, selected);
+        for (const token of ['border-transparent', 'text-gray-400', 'hover:text-white']) btn.classList.toggle(token, !selected);
     });
-
-    // Activate the clicked tab button (guard against null)
-    const btnEl = document.getElementById(`tab-${tabName}-btn`);
-    if (btnEl) {
-        btnEl.className = "py-2 border-b-2 border-emeraldGreen text-white font-semibold transition-all";
-    }
 
     // Load tab-specific data
     if (tabName === 'reports') {
@@ -4160,6 +4467,7 @@ const switchAdminTab = (tabName) => {
     }
 
     activeAdminTab = tabName;
+    if (tabName === 'billing') EchoTraceAdminBilling.open();
 };
 
 const loadAdminDashboard = async () => {

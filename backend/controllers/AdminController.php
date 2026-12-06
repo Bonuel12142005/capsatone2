@@ -258,6 +258,54 @@ class AdminController
             return ["success" => false, "status" => 404, "error" => "User account not found."];
         }
 
+        // Preserve billing attribution when a user is recorded as a payment reviewer or audit actor.
+        // Older installations without billing tables retain the existing deletion behavior.
+        try {
+            $billingTableStmt = $this->db->query(
+                "SELECT COUNT(*) FROM information_schema.TABLES
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME IN ('billing_payments', 'billing_audit_events')"
+            );
+            $billingTableCount = (int)$billingTableStmt->fetchColumn();
+
+            if ($billingTableCount !== 0) {
+                if ($billingTableCount !== 2) {
+                    return [
+                        "success" => false,
+                        "status" => 503,
+                        "error" => "Billing attribution schema is incomplete; account deletion was blocked."
+                    ];
+                }
+
+                $billingAttributionStmt = $this->db->prepare(
+                    "SELECT EXISTS(
+                         SELECT 1 FROM billing_payments WHERE reviewer_user_id = :payment_user_id
+                     ) OR EXISTS(
+                         SELECT 1 FROM billing_audit_events WHERE actor_user_id = :audit_user_id
+                     )"
+                );
+                $billingAttributionStmt->execute([
+                    ':payment_user_id' => $userId,
+                    ':audit_user_id' => $userId
+                ]);
+
+                if ((int)$billingAttributionStmt->fetchColumn() === 1) {
+                    return [
+                        "success" => false,
+                        "status" => 409,
+                        "error" => "This account is referenced by billing history and cannot be deleted."
+                    ];
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log("[AdminController::deleteUser] Billing attribution check failed: " . $e->getMessage());
+            return [
+                "success" => false,
+                "status" => 503,
+                "error" => "Billing attribution could not be verified; account deletion was blocked."
+            ];
+        }
+
         // Prevent deletion of the last active administrator
         if (($targetUser['role'] ?? '') === 'admin' && ($targetUser['status'] ?? '') === 'active') {
             $stmt = $this->db->prepare("SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active' AND id != :id");
