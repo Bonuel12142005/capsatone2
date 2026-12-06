@@ -46,12 +46,18 @@ jobs:
               throw 'E: already exists; refusing to use or replace this drive.'
           }
 
-          $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          $runnerTemp = $env:RUNNER_TEMP
           & subst E: $runnerTemp
           if ($LASTEXITCODE -ne 0) {
               throw 'Could not create the temporary E: mapping for isolated tests.'
           }
+          $createdMapping = (& subst) | Where-Object { $_ -match '^E:\\: =>' } | Select-Object -First 1
+          if (!$createdMapping) {
+              throw 'Could not verify the temporary E: mapping after creation.'
+          }
+          $createdTarget = ($createdMapping -replace '^E:\\: =>\s*', '')
           'ECHOTRACE_CI_E_MAPPED=1' | Add-Content -LiteralPath $env:GITHUB_ENV
+          "ECHOTRACE_CI_E_TARGET=$createdTarget" | Add-Content -LiteralPath $env:GITHUB_ENV
 
           $tempPath = 'E:\EchoTrace-RC-v8-verification\temp'
           New-Item -ItemType Directory -Path $tempPath -Force | Out-Null
@@ -65,10 +71,6 @@ jobs:
               "TMPDIR=$tempPath",
               'NPM_CONFIG_CACHE=E:\EchoTrace-RC-v8-verification\temp\npm-cache'
           ) | Add-Content -LiteralPath $env:GITHUB_ENV
-          if ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()) -ne [IO.Path]::GetFullPath($tempPath)) {
-              throw 'The runner temporary directory did not resolve to the isolated E: path.'
-          }
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -81,6 +83,20 @@ jobs:
           php-version: '8.3'
           extensions: curl, gd, mbstring, mysqli, pdo_mysql, pdo_sqlite, sqlite3, zip
           coverage: none
+
+      - name: Verify child-process temporary paths
+        shell: pwsh
+        run: |
+          $expected = $env:TEMP.TrimEnd('\', '/')
+          $powerShellTemp = (& pwsh -NoProfile -Command '[IO.Path]::GetTempPath()' | Select-Object -Last 1).Trim().TrimEnd('\', '/')
+          if (![string]::Equals($powerShellTemp, $expected, [StringComparison]::OrdinalIgnoreCase)) {
+              throw 'A fresh PowerShell process did not resolve TEMP to the isolated test path.'
+          }
+          $phpTemp = (& php -r 'echo sys_get_temp_dir();' | Select-Object -Last 1).Trim().TrimEnd('\', '/')
+          if (![string]::Equals($phpTemp, $expected, [StringComparison]::OrdinalIgnoreCase)) {
+              throw 'PHP did not resolve its temporary directory to the isolated test path.'
+          }
+          Write-Host 'Fresh PowerShell and PHP processes both resolve temporary storage to the isolated test path.'
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -228,8 +244,8 @@ jobs:
               $mapping = (& subst) | Where-Object { $_ -match '^E:\\: =>' } | Select-Object -First 1
               if ($mapping) {
                   $target = ($mapping -replace '^E:\\: =>\s*', '').TrimEnd('\')
-                  $expected = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
-                  if ([string]::Equals($target.TrimEnd('\'), $expected, [StringComparison]::OrdinalIgnoreCase)) {
+                  $expected = $env:ECHOTRACE_CI_E_TARGET.TrimEnd('\')
+                  if ([string]::Equals($target, $expected, [StringComparison]::OrdinalIgnoreCase)) {
                       & subst E: /D
                   } else {
                       throw 'E: no longer maps to this job RUNNER_TEMP; leaving it untouched.'
