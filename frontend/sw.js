@@ -1,8 +1,10 @@
-const CACHE_NAME = 'echotrace-pwa-v20261031-fix';
+const CACHE_NAME = 'echotrace-pwa-v20261212-billing-landing';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './assets/logo.png',
+  './assets/logo.webp',
+  './assets/bg.webp',
   './assets/default_avatar.svg',
   './manifest.json'
 ];

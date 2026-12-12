@@ -692,7 +692,7 @@ function extractTikTokShopReviews() {
     return reviews;
 }
 
-function scrollToReviewSection(site) {
+function getReviewSection(site) {
     var section = null;
     if (site === 'shopee') {
         section = findShopeeRatingsSection() || document.querySelector('[class*="product-rating"], .product-ratings');
@@ -705,56 +705,206 @@ function scrollToReviewSection(site) {
     } else {
         section = document.querySelector('[class*="review"], #reviews, [itemprop="review"]');
     }
+    return section;
+}
+
+function scrollToReviewSection(site, sectionOverride) {
+    var section = sectionOverride || getReviewSection(site);
     if (section && typeof section.scrollIntoView === 'function') {
         try {
-            section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            section.scrollIntoView({ behavior: 'auto', block: 'nearest' });
         } catch (_) {
             section.scrollIntoView(true);
         }
     }
 }
 
-function tryAdvanceReviews(site) {
-    var nextBtn = null;
-    if (site === 'shopee') {
-        var shopeeNext = document.querySelector(
+function tryAdvanceReviews(site, sectionOverride, allowPagination) {
+    var section = sectionOverride && sectionOverride.isConnected ? sectionOverride : getReviewSection(site);
+    var scopes = [];
+    var scope = section;
+    // Review pagination is usually inside or immediately beside the review
+    // list. Limit the search to nearby ancestors so product-gallery controls
+    // elsewhere on the page are never mistaken for review pagination.
+    for (var depth = 0; scope && depth < 5; depth++, scope = scope.parentElement) {
+        scopes.push(scope);
+    }
+
+    var selectors = [];
+    if (allowPagination !== false && site === 'shopee') {
+        selectors = [
             '.shopee-page-controller button.shopee-icon-button--right:not([disabled]):not(.shopee-button-outline--disabled), ' +
             '[class*="page-controller"] [class*="icon-button--right"]:not([disabled]), ' +
             '.shopee-page-controller button.shopee-button-solid--primary + button:not([disabled])'
-        );
-        if (shopeeNext) nextBtn = shopeeNext;
-    } else if (site === 'lazada') {
-        var lazadaNext = document.querySelector(
+        ];
+    } else if (allowPagination !== false && site === 'lazada') {
+        selectors = [
             '.next-pagination-item.next:not(.next-disabled) button, ' +
             '.ant-pagination-next:not(.ant-pagination-disabled) button, ' +
             '[class*="pagination"] [class*="next"]:not([class*="disabled"])'
-        );
-        if (lazadaNext) nextBtn = lazadaNext;
-    } else if (site === 'amazon') {
-        var amazonNext = document.querySelector(
+        ];
+    } else if (allowPagination !== false && site === 'amazon') {
+        selectors = [
             '#cm_cr-pagination_bar .a-last:not(.a-disabled) a, ' +
             'ul.a-pagination li.a-last:not(.a-disabled) a'
-        );
-        if (amazonNext) nextBtn = amazonNext;
-    } else if (site === 'tiktokshop') {
-        var tiktokNext = document.querySelector(
+        ];
+    } else if (allowPagination !== false && site === 'tiktokshop') {
+        selectors = [
             '[data-e2e*="next"]:not([disabled]), ' +
             'button[class*="load-more"]:not([disabled]), ' +
             'button[class*="view-more"]:not([disabled])'
-        );
-        if (tiktokNext) nextBtn = tiktokNext;
+        ];
     }
 
-    if (nextBtn) {
+    var nextBtn = null;
+    for (var si = 0; si < scopes.length && !nextBtn; si++) {
+        for (var qi = 0; qi < selectors.length; qi++) {
+            try {
+                var match = scopes[si].querySelector(selectors[qi]);
+                if (match && isReviewControlAvailable(match) && isNearReviewSection(match, section)) {
+                    nextBtn = match;
+                    break;
+                }
+            } catch (_) {}
+        }
+    }
+
+    // Shopee's pager may expose only numbered controls and blank icon
+    // buttons in the accessibility tree. Select the next numbered page
+    // relative to the active one, scoped to the review section's pager.
+    if (allowPagination !== false && site === 'shopee' && !nextBtn) {
+        var shopeePagerSelector = '.shopee-page-controller, [class*="page-controller"], ' +
+            '[class*="pagination"], [data-testid*="pagination"]';
+        for (var spi = 0; spi < scopes.length && !nextBtn; spi++) {
+            var shopeeRoots = [];
+            try {
+                if (scopes[spi].matches && scopes[spi].matches(shopeePagerSelector)) shopeeRoots.push(scopes[spi]);
+                shopeeRoots = shopeeRoots.concat(Array.from(scopes[spi].querySelectorAll(shopeePagerSelector)));
+            } catch (_) {}
+
+            for (var spr = 0; spr < shopeeRoots.length && !nextBtn; spr++) {
+                var pager = shopeeRoots[spr];
+                if (!isNearReviewSection(pager, section)) continue;
+                var pageControls = Array.from(pager.querySelectorAll('button, a, [role="button"]'));
+                var numberedPages = pageControls.map(function(control) {
+                    var label = normalizeText(control.innerText || control.textContent || '');
+                    var match = label.match(/^([0-9]{1,3})$/);
+                    return match ? { control: control, page: parseInt(match[1], 10) } : null;
+                }).filter(function(item) {
+                    return item && isReviewControlAvailable(item.control);
+                });
+                var activePage = null;
+                for (var api = 0; api < numberedPages.length; api++) {
+                    var activeControl = numberedPages[api].control;
+                    var activeClass = typeof activeControl.className === 'string' ? activeControl.className : '';
+                    var parentClass = activeControl.parentElement && typeof activeControl.parentElement.className === 'string'
+                        ? activeControl.parentElement.className : '';
+                    if (activeControl.getAttribute('aria-current') === 'page' ||
+                        /active|selected|current|solid--primary/i.test(activeClass + ' ' + parentClass)) {
+                        activePage = numberedPages[api].page;
+                        break;
+                    }
+                }
+
+                if (activePage !== null) {
+                    for (var npi = 0; npi < numberedPages.length; npi++) {
+                        if (numberedPages[npi].page === activePage + 1) {
+                            nextBtn = numberedPages[npi].control;
+                            break;
+                        }
+                    }
+                }
+
+                // Some Shopee builds render the next arrow without a label.
+                // Within this pager, it is the last available icon-only
+                // control after the numbered pages and ellipsis.
+                if (!nextBtn && numberedPages.length) {
+                    var iconControls = pageControls.filter(function(control) {
+                        var label = normalizeText(control.getAttribute('aria-label') || control.getAttribute('title') ||
+                            control.innerText || control.textContent || '');
+                        return !label && !!control.querySelector('svg, [class*="icon"]') && isReviewControlAvailable(control);
+                    });
+                    if (iconControls.length) nextBtn = iconControls[iconControls.length - 1];
+                }
+            }
+        }
+    }
+
+    // Some platform builds use different class names. Search only explicit
+    // pagination roots close to the review section and require a clear “next”
+    // label, so unrelated buttons are ignored.
+    if (allowPagination !== false && !nextBtn) {
+        var rootSelector = '[class*="pagination"], [class*="page-controller"], [class*="pager"], [data-testid*="pagination"]';
+        for (var ri = 0; ri < scopes.length && !nextBtn; ri++) {
+            var roots = [];
+            try {
+                if (scopes[ri].matches && scopes[ri].matches(rootSelector)) roots.push(scopes[ri]);
+                roots = roots.concat(Array.from(scopes[ri].querySelectorAll(rootSelector)));
+            } catch (_) {}
+            for (var rj = 0; rj < roots.length && !nextBtn; rj++) {
+                if (!isNearReviewSection(roots[rj], section)) continue;
+                var controls = roots[rj].querySelectorAll('button, a, [role="button"]');
+                for (var ci = 0; ci < controls.length; ci++) {
+                    var control = controls[ci];
+                    var label = [control.getAttribute('aria-label'), control.getAttribute('title'),
+                        control.getAttribute('data-testid'), control.innerText, control.textContent,
+                        typeof control.className === 'string' ? control.className : ''].join(' ').toLowerCase();
+                    if (/(^|[^a-z])(next|right|›|»|→)([^a-z]|$)/i.test(label)
+                        && isReviewControlAvailable(control) && isNearReviewSection(control, section)) {
+                        nextBtn = control;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (allowPagination !== false && nextBtn) {
         try {
             nextBtn.click();
-            return true;
+            return 'page';
         } catch (_) {}
     }
 
-    // Fallback: scroll down smoothly to trigger dynamic lazy loading
-    window.scrollBy({ top: 450, behavior: 'smooth' });
-    return true;
+    // Shopee and other marketplaces sometimes put the review cards in their
+    // own scrollable panel. Scroll that panel before falling back to the page.
+    for (var ancestor = section; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+        try {
+            var style = window.getComputedStyle(ancestor);
+            var canScroll = /(auto|scroll|overlay)/.test(style.overflowY)
+                && ancestor.scrollHeight > ancestor.clientHeight + 40;
+            if (canScroll && ancestor.scrollTop + ancestor.clientHeight < ancestor.scrollHeight - 4) {
+                ancestor.scrollBy({ top: Math.min(450, Math.max(180, ancestor.clientHeight * 0.7)), behavior: 'auto' });
+                return 'scroll';
+            }
+        } catch (_) {}
+    }
+
+    var documentHeight = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+    if (window.scrollY + window.innerHeight < documentHeight - 8) {
+        window.scrollBy({ top: 450, behavior: 'auto' });
+        return 'scroll';
+    }
+    return 'none';
+}
+
+function isReviewControlAvailable(control) {
+    if (!control || control.disabled || control.getAttribute('aria-disabled') === 'true') return false;
+    if (control.matches('[disabled], .disabled, [aria-hidden="true"]')) return false;
+    var className = typeof control.className === 'string' ? control.className : '';
+    if (/\bdisabled\b/i.test(className) && !/\bnot-disabled\b/i.test(className)) return false;
+    return !control.getClientRects || control.getClientRects().length > 0;
+}
+
+function isNearReviewSection(control, section) {
+    if (!control || !section) return false;
+    if (section === control || section.contains(control) || control.contains(section)) return true;
+    // Allow pagination in the review section's immediate sibling wrapper.
+    var sectionParent = section.parentElement;
+    for (var node = control, depth = 0; node && depth < 8; node = node.parentElement, depth++) {
+        if (node.parentElement === sectionParent) return true;
+    }
+    return false;
 }
 
 function extractReviewsForSite(site) {
@@ -915,8 +1065,8 @@ function setBtn(btn, state, _legacyLabel, supportingLabel) {
     var defaultLabels = {
         ready: 'Scan Reviews',
         scanning: 'Scanning customer reviews...',
-        result: 'EchoTrace Review Analysis',
-        no_flags: 'EchoTrace Review Analysis',
+        result: 'Scan Reviews',
+        no_flags: 'Scan Reviews',
         disabled: 'Open a product page first',
         login: 'Sign in to Scan Reviews',
         error: 'Review Analysis Incomplete'
@@ -944,12 +1094,12 @@ function setBtn(btn, state, _legacyLabel, supportingLabel) {
             btn.style.opacity = '1';
             break;
         case 'result':
-            btn.style.background = 'linear-gradient(135deg,#7f1d1d 0%,#dc2626 100%)';
+            btn.style.background = 'linear-gradient(135deg,#10b981 0%,#3b82f6 100%)';
             btn.style.cursor = 'pointer';
             btn.style.opacity = '1';
             break;
         case 'no_flags':
-            btn.style.background = 'linear-gradient(135deg,#064e3b 0%,#059669 100%)';
+            btn.style.background = 'linear-gradient(135deg,#10b981 0%,#3b82f6 100%)';
             btn.style.cursor = 'pointer';
             btn.style.opacity = '1';
             break;
@@ -971,6 +1121,9 @@ function setBtn(btn, state, _legacyLabel, supportingLabel) {
             break;
     }
     if (textEl && text) textEl.textContent = text;
+    btn.hidden = false;
+    btn.style.setProperty('display', 'flex', 'important');
+    btn.style.setProperty('visibility', 'visible', 'important');
     if (supportEl) {
         supportEl.textContent = support;
         supportEl.style.display = support ? 'block' : 'none';
@@ -995,7 +1148,7 @@ function observeFloatingButtonHost() {
             document.documentElement.appendChild(button);
         }
     });
-    echoTraceButtonObserver.observe(root, { childList: true });
+    echoTraceButtonObserver.observe(root, { childList: true, subtree: true });
 }
 
 function ensureFloatingButtonAttached() {
@@ -1004,12 +1157,75 @@ function ensureFloatingButtonAttached() {
         return;
     }
     observeFloatingButtonHost();
-    var button = window.__echoTraceFloatingButton;
-    if (button && button.dataset.echotraceInstance === echoTraceInstanceId) {
-        if (!button.isConnected && document.documentElement) document.documentElement.appendChild(button);
+    var button = document.getElementById('echotrace-btn') || window.__echoTraceFloatingButton;
+    if (button && button.dataset.echotraceInstance !== echoTraceInstanceId) {
+        button.remove();
+        if (window.__echoTraceFloatingButton === button) window.__echoTraceFloatingButton = null;
+        button = null;
+    }
+    if (button && document.documentElement) {
+        window.__echoTraceFloatingButton = button;
+        if (button.parentNode !== document.documentElement) document.documentElement.appendChild(button);
+        button.hidden = false;
+        button.style.setProperty('display', 'flex', 'important');
+        button.style.setProperty('visibility', 'visible', 'important');
         return;
     }
-    if (!document.getElementById('echotrace-btn')) injectFloatingButton();
+    window.__echoTraceFloatingButton = null;
+    injectFloatingButton();
+}
+
+function restoreFloatingButtonAfterOverlayClose() {
+    var focused = false;
+    function restore() {
+        if (!isExtensionContextValid()) {
+            disposeInvalidExtensionContext();
+            return;
+        }
+        if (!isProductPage() || !document.documentElement) return;
+
+        observeFloatingButtonHost();
+        var button = document.getElementById('echotrace-btn') || window.__echoTraceFloatingButton;
+        if (button && button.dataset.echotraceInstance !== echoTraceInstanceId) {
+            button.remove();
+            button = null;
+        }
+        if (!button) {
+            window.__echoTraceFloatingButton = null;
+            injectFloatingButton();
+            button = document.getElementById('echotrace-btn') || window.__echoTraceFloatingButton;
+        }
+        if (!button) return;
+
+        window.__echoTraceFloatingButton = button;
+        if (button.parentNode !== document.documentElement) document.documentElement.appendChild(button);
+        var state = button._scanning ? 'scanning'
+            : button._errorMessage ? 'error'
+                : button._result
+                    ? (EchoTraceUtils.flaggedResults(button._result.results || []).length ? 'result' : 'no_flags')
+                    : 'ready';
+        var support = null;
+        if (button._result) {
+            var analyzed = button._result.metrics && button._result.metrics.total_scanned != null
+                ? button._result.metrics.total_scanned : (button._result.results || []).length;
+            var target = Number(button._result.target || window.__echoTraceConfiguredTarget || 10);
+            support = analyzed < target
+                ? analyzed + ' of ' + target + ' target reviews collected. Only ' + analyzed + ' reviews were accessible.'
+                : analyzed + ' reviews analyzed';
+        }
+        setBtn(button, state, null, support);
+        button.hidden = false;
+        button.style.setProperty('display', 'flex', 'important');
+        button.style.setProperty('visibility', 'visible', 'important');
+        if (!focused && typeof button.focus === 'function') {
+            focused = true;
+            try { button.focus({ preventScroll: true }); } catch (_error) { button.focus(); }
+        }
+    }
+
+    restore();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
+    setTimeout(restore, 80);
 }
 
 function injectFloatingButton() {
@@ -1087,7 +1303,7 @@ function injectFloatingButton() {
 
     setBtn(btn, onProduct ? 'ready' : 'disabled');
 
-    btn.addEventListener('click', function() {
+    btn.addEventListener('click', function(event) {
         if (btn._scanning) {
             if (!document.getElementById('echotrace-modal-host')) {
                 openAnalysisStateModal('loading', 'Reviews are being extracted and analyzed.');
@@ -1096,10 +1312,15 @@ function injectFloatingButton() {
         }
 
         if (btn._result) {
-            var existing = document.getElementById('echotrace-modal-host');
-            if (existing) return;
-            openResultsModal(btn._result);
-            return;
+            if (event.target && event.target.closest && event.target.closest('#et-btn-action')) {
+                var existing = document.getElementById('echotrace-modal-host');
+                if (existing) return;
+                openResultsModal(btn._result);
+                return;
+            }
+            // Keep the main button ready for another scan. The smaller
+            // “View Results” link opens the previous analysis.
+            btn._result = null;
         }
         if (btn._errorMessage) {
             openAnalysisStateModal(btn._errorState || 'error', btn._errorMessage);
@@ -1252,12 +1473,21 @@ function waitForReviews(site, labelEl, callback) {
     var target = window.__echoTraceConfiguredTarget || 10;
     var collectedMap = new Map();
     var cycle = 0;
-    var maxCycles = Math.min(Math.ceil(target / 4) + 2, 12);
+    // Review pages often lazy-load a second batch or paginate after the first
+    // handful of visible cards. Give those requests time to complete before
+    // reporting the page as having fewer accessible reviews.
+    var maxCycles = Math.min(Math.max(Math.ceil(target / 2) + 8, 14), 24);
+    var quietCycleLimit = 6;
     var consecutiveNoNew = 0;
+    var pendingPageSignature = '';
+    var pendingPageWaitCycles = 0;
+    var pageAdvancePending = false;
+    var pollDelayMs = 1000;
+    var reviewSection = getReviewSection(site);
 
     if (labelEl) labelEl.textContent = 'Detecting platform…';
 
-    scrollToReviewSection(site);
+    scrollToReviewSection(site, reviewSection);
 
     function addReviewsToMap(list) {
         var added = 0;
@@ -1272,6 +1502,19 @@ function waitForReviews(site, labelEl, callback) {
         return added;
     }
 
+    function reviewBatchSignature(list) {
+        var extractedSignature = (list || []).map(function(review) {
+            return [review && review.id, review && review.author,
+                normalizeText(review && review.text).toLowerCase()].join('|');
+        }).filter(Boolean).join('|');
+        // Also compare the visible review section so a page transition is
+        // detected when two pages contain duplicate comment text.
+        var visibleSectionText = reviewSection
+            ? normalizeText(reviewSection.innerText || reviewSection.textContent || '').slice(-3000)
+            : '';
+        return extractedSignature + '::' + visibleSectionText;
+    }
+
     function step() {
         if (window.__echoTraceScanCancelled) {
             finish();
@@ -1279,9 +1522,22 @@ function waitForReviews(site, labelEl, callback) {
         }
 
         cycle++;
+        if (!reviewSection || !reviewSection.isConnected) reviewSection = getReviewSection(site);
         var batch = extractReviewsForSite(site);
         var added = addReviewsToMap(batch);
         var count = collectedMap.size;
+        var signature = reviewBatchSignature(batch);
+
+        if (pageAdvancePending) {
+            if (signature && signature !== pendingPageSignature) {
+                // A changed batch means the next page finished loading.
+                pageAdvancePending = false;
+                pendingPageSignature = '';
+                pendingPageWaitCycles = 0;
+            } else {
+                pendingPageWaitCycles++;
+            }
+        }
 
         if (labelEl) {
             labelEl.textContent = count > 0
@@ -1298,17 +1554,38 @@ function waitForReviews(site, labelEl, callback) {
 
         if (added === 0 && count > 0) {
             consecutiveNoNew++;
-            if (consecutiveNoNew >= 2) {
-                finish();
-                return;
-            }
         } else {
             consecutiveNoNew = 0;
         }
 
-        tryAdvanceReviews(site);
-        setTimeout(step, 900);
+        // A next-page click needs time for its network request and DOM update.
+        // Do not click it repeatedly while the same page is still visible.
+        if (pageAdvancePending && pendingPageWaitCycles < 8) {
+            setTimeout(step, pollDelayMs);
+            return;
+        }
+        if (pageAdvancePending && pendingPageWaitCycles >= 8) {
+            pageAdvancePending = false;
+            pendingPageSignature = '';
+            pendingPageWaitCycles = 0;
+        }
+
+        if (consecutiveNoNew >= quietCycleLimit) {
+            finish();
+            return;
+        }
+
+        var advanceAction = tryAdvanceReviews(site, reviewSection, count > 0);
+        if (advanceAction === 'page') {
+            pageAdvancePending = true;
+            pendingPageSignature = signature;
+            pendingPageWaitCycles = 0;
+        }
+        setTimeout(step, pollDelayMs);
     }
+
+    // Allow the initial jump to the review section and any lazy rendering to settle.
+    setTimeout(step, 350);
 
     function finish() {
         var allUnique = Array.from(collectedMap.values());
@@ -1328,7 +1605,7 @@ function waitForReviews(site, labelEl, callback) {
         callback(baseData);
     }
 
-    setTimeout(step, 400);
+
 }
 
 function highlightReviews(results) {
@@ -1433,7 +1710,10 @@ function showAnalysisState(state, message) {
     close.setAttribute('aria-label', 'Close review analysis');
     close.style.cssText = 'width:30px;height:30px;border-radius:8px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#cbd5e1;cursor:pointer;font-size:16px;';
     close.textContent = '×';
-    close.addEventListener('click', function () { card.remove(); });
+    close.addEventListener('click', function () {
+        card.remove();
+        restoreFloatingButtonAfterOverlayClose();
+    });
     header.appendChild(heading);
     header.appendChild(close);
     var status = document.createElement('div');
@@ -1578,7 +1858,10 @@ function showCard(data) {
     closeBtn.style.cssText = 'background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#6b7280;font-size:12px;cursor:pointer;width:24px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;';
     closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.textContent = '✕';
-    closeBtn.addEventListener('click', function() { card.remove(); });
+    closeBtn.addEventListener('click', function() {
+        card.remove();
+        restoreFloatingButtonAfterOverlayClose();
+    });
 
     headerRight.appendChild(scoreDiv);
     headerRight.appendChild(closeBtn);
@@ -1840,8 +2123,7 @@ function createEchoTraceModal(title) {
     function closeModal() {
         document.removeEventListener('keydown', onKeyDown, true);
         host.remove();
-        var floating = document.getElementById('echotrace-btn');
-        if (floating) floating.focus();
+        restoreFloatingButtonAfterOverlayClose();
     }
     function onKeyDown(event) {
         if (event.key === 'Escape') {
@@ -2297,7 +2579,7 @@ try {
                 injectFloatingButton();
             }, 1800);
         }
-    }, 800));
+    }, 500));
 
     // Safety net: if Shopee removes the button from DOM, re-inject it
     echoTraceIntervalIds.push(setInterval(function() {
@@ -2306,5 +2588,5 @@ try {
             return;
         }
         ensureFloatingButtonAttached();
-    }, 3000));
+    }, 1000));
 }());

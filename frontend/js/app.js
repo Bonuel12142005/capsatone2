@@ -79,8 +79,15 @@ document.addEventListener('DOMContentLoaded', () => {
             clearDashboardHistory();
             if (EchoTraceAuth.isAuthenticated() && location.hash === '#dashboard') loadDashboardData();
         }
-        if (EchoTraceAuth.isAuthenticated()) startNotificationPolling();
-        else { notificationItems = []; updateNotificationBadge(0); }
+        if (EchoTraceAuth.isAuthenticated()) {
+            startNotificationPolling();
+            startSystemDataPolling();
+        } else {
+            stopNotificationPolling();
+            stopSystemDataPolling();
+            notificationItems = [];
+            updateNotificationBadge(0);
+        }
 
         // If logged out and on a protected page, navigate to landing.
         // Skip the redirect if the token was written very recently — this
@@ -139,14 +146,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) return;
-        loadNotifications(false);
-        refreshAuditHistoryIfVisible();
-        const curPage = (window.location.hash.substring(1) || '').split('?')[0];
-        if (curPage === 'dashboard' && EchoTraceAuth.isAuthenticated()) {
-            loadDashboardData();
-        }
+        if (EchoTraceAuth.isAuthenticated()) loadNotifications(false);
+        refreshVisibleSystemData(true);
     });
-    if (EchoTraceAuth.isAuthenticated()) startNotificationPolling();
+    if (EchoTraceAuth.isAuthenticated()) {
+        startNotificationPolling();
+        startSystemDataPolling();
+    }
 });
 
 let currentActiveSection = 'view-landing';
@@ -4347,6 +4353,8 @@ const exportReport = async (format, report) => {
 // --- NOTIFICATION CENTER ---
 let notificationItems = [];
 let notificationPollingTimer = null;
+let systemDataRefreshTimer = null;
+let lastAdminDataRefreshAt = 0;
 let notificationRequestActive = false;
 let clearingNotifications = false;
 
@@ -4432,7 +4440,46 @@ const confirmClearAllNotifs = async () => { if (clearingNotifications) return; c
 const startNotificationPolling = () => {
     if (notificationPollingTimer) return;
     loadNotifications(false);
-    notificationPollingTimer = setInterval(() => { if (!document.hidden) loadNotifications(false); }, 30000);
+    notificationPollingTimer = setInterval(() => {
+        if (!document.hidden && EchoTraceAuth.isAuthenticated()) loadNotifications(false);
+    }, 15000);
+};
+
+const stopNotificationPolling = () => {
+    if (!notificationPollingTimer) return;
+    clearInterval(notificationPollingTimer);
+    notificationPollingTimer = null;
+};
+
+const refreshVisibleSystemData = (force = false) => {
+    if (document.hidden || !EchoTraceAuth.isAuthenticated()) return;
+    const page = (window.location.hash.substring(1) || 'landing').split('?')[0];
+    if (page === 'dashboard') {
+        loadDashboardData();
+    } else if (page === 'audit-history') {
+        refreshAuditHistoryIfVisible();
+    } else if (page === 'admin') {
+        const now = Date.now();
+        if (!force && now - lastAdminDataRefreshAt < 60000) return;
+        lastAdminDataRefreshAt = now;
+        if (activeAdminTab === 'dashboard') {
+            loadAdminDashboard();
+            loadAdminScanAnalytics();
+        } else if (activeAdminTab === 'reports') {
+            loadAdminScanReportsTable(adminScanState.page || 1);
+        }
+    }
+};
+
+const startSystemDataPolling = () => {
+    if (systemDataRefreshTimer) return;
+    systemDataRefreshTimer = setInterval(() => refreshVisibleSystemData(), 30000);
+};
+
+const stopSystemDataPolling = () => {
+    if (!systemDataRefreshTimer) return;
+    clearInterval(systemDataRefreshTimer);
+    systemDataRefreshTimer = null;
 };
 
 // --- ADMINISTRATOR PANEL ACTIONS ---

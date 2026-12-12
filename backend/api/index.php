@@ -1116,7 +1116,7 @@ try {
             // Clear JSON header and send ZIP
             header_remove('Content-Type');
             header('Content-Type: application/zip');
-            header('Content-Disposition: attachment; filename="echotrace-extension.zip"');
+            header('Content-Disposition: attachment; filename="EchoTrace App.zip"');
             header('Content-Length: ' . filesize($zipFile));
             header('Pragma: no-cache');
             header('Expires: 0');

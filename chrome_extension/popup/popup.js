@@ -9,7 +9,17 @@ let activeScanListener = null;
 let activeSafetyTimer = null;
 
 document.addEventListener('DOMContentLoaded', () => {
+    const footerVersion = document.getElementById('footer-ext-version');
+    try {
+        const version = chrome.runtime.getManifest().version;
+        if (footerVersion && version) footerVersion.textContent = `v${version}`;
+    } catch (_) {
+        if (footerVersion) footerVersion.textContent = 'v1.1.1';
+    }
     initPopup();
+    window.setInterval(() => {
+        if (!document.hidden) checkApiHealth(DEFAULT_API_URL, { quiet: true });
+    }, 15000);
 
     // Bind auth forms & navigation
     document.getElementById('login-form')?.addEventListener('submit', handleLogin);
@@ -370,20 +380,20 @@ const initPopup = () => {
     });
 };
 
-const checkApiHealth = async (apiUrl) => {
+const checkApiHealth = async (apiUrl, { quiet = false } = {}) => {
     const banner = document.getElementById('connection-banner');
     const settingsStatus = document.getElementById('settings-engine-status');
     const offlineMsgRow = document.getElementById('settings-offline-msg-row');
 
-    if (banner) {
+    if (banner && !quiet) {
         banner.className = "status-banner info";
         banner.textContent = "Checking system status...";
     }
-    if (settingsStatus) {
+    if (settingsStatus && !quiet) {
         settingsStatus.className = "settings-pill checking";
         settingsStatus.textContent = "Checking…";
     }
-    if (offlineMsgRow) offlineMsgRow.style.display = "none";
+    if (offlineMsgRow && !quiet) offlineMsgRow.style.display = "none";
 
     const healthUrl = `${apiUrl}?route=system/health`;
 
@@ -485,7 +495,7 @@ const openSettingsPane = () => {
                 const manifest = chrome.runtime.getManifest();
                 versionEl.textContent = `v${manifest.version}`;
             } catch (_) {
-                versionEl.textContent = 'v1.0.6';
+                versionEl.textContent = 'v1.1.1';
             }
         }
 

@@ -16,15 +16,17 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" as="style">
+    <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet"></noscript>
     <!-- Locally compiled Tailwind CSS, followed by EchoTrace overrides. -->
     <link rel="stylesheet" href="css/tailwind.css?v=rc8-phase5">
-    <link rel="stylesheet" href="css/style.css?v=rc8">
-    <link rel="stylesheet" href="css/landing.css?v=rc8-landing-20261206">
+    <link rel="stylesheet" href="css/style.css?v=admin-landing-performance-20261212">
+    <link rel="stylesheet" href="css/landing.css?v=admin-landing-performance-20261212">
     <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
     <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide@latest" defer></script>
     <!-- Google Identity Services -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -37,7 +39,7 @@
     <header id="main-navbar" class="echotrace-navbar sticky top-0 z-[60] isolate glass-panel border-b border-glassBorder mx-2 sm:mx-4 my-2 rounded-2xl">
         <div class="max-w-7xl mx-auto px-3.5 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-2">
             <a href="#landing" onclick="navigateTo('landing')" class="flex items-center space-x-2.5 sm:space-x-3 group min-w-0">
-                <img src="assets/logo.png" alt="EchoTrace Logo" class="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-full object-cover hover:scale-105 transition-transform shadow-lg shadow-cyan-500/20">
+                <img fetchpriority="high" decoding="async" src="assets/logo.webp" alt="EchoTrace Logo" class="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-full object-cover hover:scale-105 transition-transform shadow-lg shadow-cyan-500/20">
                 <span class="text-lg sm:text-xl font-bold tracking-tight bg-gradient-to-r from-emerald-400 to-blue-400 bg-clip-text text-transparent truncate">EchoTrace</span>
             </a>
             
@@ -88,7 +90,7 @@
                     
                     <div id="nav-auth-user" class="hidden flex items-center space-x-3">
                         <button onclick="navigateTo('profile')" class="flex items-center justify-center p-1.5 rounded-full hover:bg-glassBorder transition-all" title="Profile">
-                            <img id="nav-profile-photo" src="assets/default_avatar.svg" onerror="this.onerror=null;this.src='assets/logo.png'" alt="User" class="w-8 h-8 rounded-full object-cover border border-emerald-500/30 hover:border-emerald-400 transition-colors">
+                            <img id="nav-profile-photo" src="assets/default_avatar.svg" onerror="this.onerror=null;this.src='assets/logo.webp'" alt="User" class="w-8 h-8 rounded-full object-cover border border-emerald-500/30 hover:border-emerald-400 transition-colors">
                         </button>
                         <button onclick="handleLogout()" class="p-2 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-colors" title="Logout">
                             <i data-lucide="log-out" class="w-5 h-5"></i>
@@ -115,7 +117,7 @@
                 <!-- Sidebar Header -->
                 <div class="flex items-center justify-between border-b border-glassBorder pb-4">
                     <div class="flex items-center space-x-3">
-                        <img src="assets/logo.png" alt="EchoTrace Logo" class="h-9 w-9 rounded-full object-cover">
+                        <img loading="lazy" decoding="async" src="assets/logo.webp" alt="EchoTrace Logo" class="h-9 w-9 rounded-full object-cover">
                         <span class="text-lg font-bold tracking-tight bg-gradient-to-r from-emerald-400 to-blue-400 bg-clip-text text-transparent">EchoTrace</span>
                     </div>
                     <button onclick="toggleMobileMenu()" class="p-2 rounded-lg hover:bg-glassBorder transition-colors text-gray-400 hover:text-white">
@@ -180,7 +182,7 @@
                 <div id="sidebar-auth-user" class="hidden flex flex-col space-y-3">
                     <div class="flex items-center space-x-3 p-2.5 rounded-xl bg-glassBorder/10 border border-glassBorder">
                         <div class="w-9 h-9 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center overflow-hidden">
-                            <img id="sidebar-profile-photo" src="assets/default_avatar.svg" onerror="this.onerror=null;this.src='assets/logo.png'" alt="User" class="w-full h-full object-cover">
+                            <img id="sidebar-profile-photo" src="assets/default_avatar.svg" onerror="this.onerror=null;this.src='assets/logo.webp'" alt="User" class="w-full h-full object-cover">
                         </div>
                         <div class="min-w-0 flex-1">
                             <div class="text-xs font-bold text-white truncate" id="sidebar-username">Username</div>
@@ -530,13 +532,13 @@
                         <p class="landing-lead">Understand the reviews behind every rating. EchoTrace uses NLP and Machine Learning to analyze product reviews, detect duplicates, identify suspicious patterns, and assess potentially fake reviews.</p>
                         <div class="landing-hero-actions">
                             <button type="button" onclick="navigateTo('dashboard')" class="landing-button landing-button-primary"><i data-lucide="layout-dashboard" aria-hidden="true"></i> Open Analyzer Dashboard</button>
-                            <a href="backend/api/index.php?route=extension/download" download="EchoTrace_Extension.zip" onclick="showExtensionInstallModal()" class="landing-button landing-button-secondary"><i data-lucide="download" aria-hidden="true"></i> Download in Chrome</a>
+                            <a href="backend/api/index.php?route=extension/download" download="EchoTrace App.zip" onclick="showExtensionInstallModal()" class="landing-button landing-button-secondary"><i data-lucide="download" aria-hidden="true"></i> Download in Chrome</a>
                         </div>
                         <p class="landing-hero-note"><i data-lucide="shield-check" aria-hidden="true"></i> Review analysis highlights patterns for closer inspection; it does not prove a product is authentic.</p>
                     </div>
                     <div class="landing-hero-art" aria-label="Review analysis concept illustration">
                         <div class="hero-orbit hero-orbit-one"></div><div class="hero-orbit hero-orbit-two"></div>
-                        <div class="hero-mark"><img src="assets/logo.png" alt="EchoTrace"><span>Review intelligence</span></div>
+                        <div class="hero-mark"><img fetchpriority="high" decoding="async" src="assets/logo.webp" alt="EchoTrace"><span>Review intelligence</span></div>
                         <div class="hero-signal hero-signal-top"><i data-lucide="copy" aria-hidden="true"></i><span>Duplicate patterns</span><b></b></div>
                         <div class="hero-signal hero-signal-left"><i data-lucide="languages" aria-hidden="true"></i><span>Language context</span><b></b></div>
                         <div class="hero-signal hero-signal-right"><i data-lucide="scan-search" aria-hidden="true"></i><span>Review signals</span><b></b></div>
@@ -558,7 +560,7 @@
 
             <section id="about" class="landing-section">
                 <div class="landing-container landing-about-grid">
-                    <div class="landing-about-emblem"><img src="assets/logo.png" alt="EchoTrace logo"><span>Make review signals easier to understand</span></div>
+                    <div class="landing-about-emblem"><img loading="lazy" decoding="async" src="assets/logo.webp" alt="EchoTrace logo"><span>Make review signals easier to understand</span></div>
                     <div class="landing-about-copy"><p class="landing-eyebrow">ABOUT ECHOTRACE</p><h2>More context behind every rating.</h2><p>EchoTrace is an AI-powered review audit system designed to help shoppers examine product feedback. It combines natural language processing, machine-learning classification, duplicate detection, and review history in one place.</p><p>Its results are signals for human review, not a guarantee about a product, seller, or reviewer.</p><a href="#features" onclick="return scrollLandingSection('features')" class="landing-text-link">Explore the features <i data-lucide="arrow-down-right" aria-hidden="true"></i></a></div>
                 </div>
             </section>
@@ -580,8 +582,8 @@
 
             <section id="extension-showcase" class="landing-section">
                 <div class="landing-container landing-extension-panel">
-                    <div class="landing-extension-copy"><p class="landing-eyebrow">ECHOTRACE FOR CHROME</p><h2>Review products where you browse.</h2><p>Use the EchoTrace extension to work with reviews visible on a product page, then continue to the analyzer for a closer review of the results.</p><ul class="landing-check-list"><li><i data-lucide="check" aria-hidden="true"></i> Start from supported product pages</li><li><i data-lucide="check" aria-hidden="true"></i> Review the extracted text before analysis</li><li><i data-lucide="check" aria-hidden="true"></i> Continue in your EchoTrace dashboard</li></ul><a href="backend/api/index.php?route=extension/download" download="EchoTrace_Extension.zip" onclick="showExtensionInstallModal()" class="landing-button landing-button-primary"><i data-lucide="puzzle" aria-hidden="true"></i> Download in Chrome</a></div>
-                    <div class="landing-browser-art" aria-label="Illustration of the EchoTrace Chrome extension"><div class="browser-top"><span></span><span></span><span></span><div class="browser-address"><i data-lucide="lock-keyhole" aria-hidden="true"></i> Product page</div></div><div class="browser-content"><div class="browser-side-mark"><img src="assets/logo.png" alt=""><span>EchoTrace</span></div><div class="browser-divider"></div><div class="browser-extension-card"><div class="extension-card-heading"><img src="assets/logo.png" alt=""><div><strong>EchoTrace</strong><small>Review audit extension</small></div><i data-lucide="external-link" aria-hidden="true"></i></div><div class="extension-card-line"></div><div class="extension-card-line short"></div><div class="extension-card-status"><i data-lucide="scan-search" aria-hidden="true"></i><span>Ready to review visible feedback</span></div><div class="extension-card-button">Open analyzer</div></div><div class="browser-page-placeholder"><span></span><span></span><span></span></div></div></div>
+                    <div class="landing-extension-copy"><p class="landing-eyebrow">ECHOTRACE FOR CHROME</p><h2>Review products where you browse.</h2><p>Use the EchoTrace extension to work with reviews visible on a product page, then continue to the analyzer for a closer review of the results.</p><ul class="landing-check-list"><li><i data-lucide="check" aria-hidden="true"></i> Start from supported product pages</li><li><i data-lucide="check" aria-hidden="true"></i> Review the extracted text before analysis</li><li><i data-lucide="check" aria-hidden="true"></i> Continue in your EchoTrace dashboard</li></ul><a href="backend/api/index.php?route=extension/download" download="EchoTrace App.zip" onclick="showExtensionInstallModal()" class="landing-button landing-button-primary"><i data-lucide="puzzle" aria-hidden="true"></i> Download in Chrome</a></div>
+                    <div class="landing-browser-art" aria-label="Illustration of the EchoTrace Chrome extension"><div class="browser-top"><span></span><span></span><span></span><div class="browser-address"><i data-lucide="lock-keyhole" aria-hidden="true"></i> Product page</div></div><div class="browser-content"><div class="browser-side-mark"><img loading="lazy" decoding="async" src="assets/logo.webp" alt=""><span>EchoTrace</span></div><div class="browser-divider"></div><div class="browser-extension-card"><div class="extension-card-heading"><img loading="lazy" decoding="async" src="assets/logo.webp" alt=""><div><strong>EchoTrace</strong><small>Review audit extension</small></div><i data-lucide="external-link" aria-hidden="true"></i></div><div class="extension-card-line"></div><div class="extension-card-line short"></div><div class="extension-card-status"><i data-lucide="scan-search" aria-hidden="true"></i><span>Ready to review visible feedback</span></div><div class="extension-card-button">Open analyzer</div></div><div class="browser-page-placeholder"><span></span><span></span><span></span></div></div></div>
                 </div>
             </section>
 
@@ -671,7 +673,7 @@
         <section id="view-login" class="view-section hidden animate-fade-in py-12 flex justify-center">
             <div class="w-full max-w-md glass-panel p-8 rounded-2xl border border-glassBorder shadow-2xl space-y-6">
                 <div class="text-center space-y-2">
-                    <img src="assets/logo.png" alt="EchoTrace" class="w-16 h-16 rounded-full mx-auto object-cover mb-3 shadow-xl shadow-cyan-500/20">
+                    <img loading="lazy" decoding="async" src="assets/logo.webp" alt="EchoTrace" class="w-16 h-16 rounded-full mx-auto object-cover mb-3 shadow-xl shadow-cyan-500/20">
                     <h2 class="text-2xl font-bold text-white">Welcome Back</h2>
                     <p class="text-sm text-gray-400">Analyze reviews to make more informed shopping decisions</p>
                 </div>
@@ -775,7 +777,7 @@
         <section id="view-register" class="view-section hidden animate-fade-in py-12 flex justify-center">
             <div class="w-full max-w-md glass-panel p-8 rounded-2xl border border-glassBorder shadow-2xl space-y-6">
                 <div class="text-center space-y-2">
-                    <img src="assets/logo.png" alt="EchoTrace" class="w-16 h-16 rounded-full mx-auto object-cover mb-3 shadow-xl shadow-cyan-500/20">
+                    <img loading="lazy" decoding="async" src="assets/logo.webp" alt="EchoTrace" class="w-16 h-16 rounded-full mx-auto object-cover mb-3 shadow-xl shadow-cyan-500/20">
                     <h2 class="text-2xl font-bold text-white">Create Account</h2>
                     <p class="text-sm text-gray-400">Start auditing online product reviews today</p>
                 </div>
@@ -1284,7 +1286,7 @@
                 <!-- Profile Photo Upload -->
                 <div class="flex items-center space-x-6">
                     <div class="relative w-24 h-24 rounded-full border-2 border-emerald-500/50 overflow-hidden bg-darkBg group">
-                        <img id="profile-avatar-preview" src="assets/logo.png" alt="Profile" class="w-full h-full object-cover">
+                        <img loading="lazy" decoding="async" id="profile-avatar-preview" src="assets/logo.webp" alt="Profile" class="w-full h-full object-cover">
                         <label for="profile-photo-upload" class="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
                             <i data-lucide="camera" class="w-6 h-6 text-white"></i>
                         </label>
@@ -2188,8 +2190,17 @@
                 </div>
 
                 <section class="glass-panel space-y-4 rounded-2xl border border-glassBorder p-4 sm:p-6" aria-labelledby="admin-billing-management-title">
-                    <h3 id="admin-billing-management-title" class="text-lg font-bold text-white">Subscribers, revenue and plan settings</h3>
-                    <p id="admin-billing-management-status" role="status" class="text-sm text-cyan-200"></p>
+                    <header class="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <h3 id="admin-billing-management-title" class="text-lg font-bold text-white">Subscribers, revenue and plan settings</h3>
+                            <p class="mt-1 text-sm text-gray-300">Account status, confirmed payments, and plan availability in one place.</p>
+                        </div>
+                        <button id="admin-billing-management-refresh" type="button" class="min-h-11 rounded-lg border border-slate-600 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50" aria-controls="admin-billing-management-summary admin-billing-subscribers admin-billing-revenue">
+                            <i data-lucide="refresh-cw" class="mr-1.5 inline h-4 w-4" aria-hidden="true"></i><span id="admin-billing-management-refresh-label">Refresh billing data</span>
+                        </button>
+                    </header>
+                    <p id="admin-billing-management-status" role="status" aria-live="polite" class="text-sm text-cyan-200"></p>
+                    <div id="admin-billing-management-summary" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-live="polite"></div>
                     <div class="grid gap-4 lg:grid-cols-2">
                         <div><h4 class="font-semibold text-white">Subscribers</h4><div id="admin-billing-subscribers" class="mt-2 space-y-2"></div>
                             <button id="admin-billing-subscriber-more" type="button" hidden class="mt-3 min-h-11 rounded-lg border border-slate-600 px-3 text-sm">More subscribers</button></div>
@@ -2397,7 +2408,7 @@
     <footer class="border-t border-glassBorder mt-12 bg-[#060a12]/80 text-gray-500 py-8 text-center text-xs">
         <div class="max-w-7xl mx-auto px-4 flex flex-col md:flex-row items-center justify-between gap-4">
             <div class="flex items-center space-x-3">
-                <img src="assets/logo.png" alt="EchoTrace" class="h-7 w-7 rounded-full object-cover opacity-90">
+                <img loading="lazy" decoding="async" src="assets/logo.webp" alt="EchoTrace" class="h-7 w-7 rounded-full object-cover opacity-90">
                 <span class="font-semibold text-gray-400">&copy; 2026 EchoTrace. All Rights Reserved.</span>
             </div>
             <div class="flex flex-wrap items-center justify-center gap-4">
@@ -3102,7 +3113,7 @@
                 
                 <div class="flex items-start space-x-4 p-3 bg-glassBorder rounded-xl">
                     <div class="flex-shrink-0 w-6 h-6 rounded-full bg-skyBlue flex items-center justify-center text-xs font-bold text-white">1</div>
-                    <p class="text-sm text-gray-200">Extract the downloaded <span class="font-mono text-emerald-400 bg-emerald-500/10 px-1 rounded">EchoTrace_Extension.zip</span> file to a folder.</p>
+                    <p class="text-sm text-gray-200">Extract the downloaded <span class="font-mono text-emerald-400 bg-emerald-500/10 px-1 rounded">EchoTrace App.zip</span> file to a folder.</p>
                 </div>
                 <div class="flex items-start space-x-4 p-3 bg-glassBorder rounded-xl">
                     <div class="flex-shrink-0 w-6 h-6 rounded-full bg-skyBlue flex items-center justify-center text-xs font-bold text-white">2</div>
@@ -3215,8 +3226,8 @@
     <script src="js/charts.js?v=20261101-resp" defer></script>
     <script src="js/review-parser.js?v=20261124" defer></script>
     <script src="js/billing.js?v=rc8-billing-management" defer></script>
-    <script src="js/admin-billing.js?v=rc8-billing-management" defer></script>
-    <script src="js/app.js?v=rc8-report-safety" defer></script>
+    <script src="js/admin-billing.js?v=admin-billing-management-20261212" defer></script>
+    <script src="js/app.js?v=admin-billing-management-20261212" defer></script>
     
     <!-- PWA Service Worker Registration -->
     <script>

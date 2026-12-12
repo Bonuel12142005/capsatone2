@@ -238,11 +238,44 @@ const EchoTraceAdminBilling = (() => {
         for (const id of ['window', 'price']) $(id).disabled = free;
     }
 
+    function renderManagementSummary(data) {
+        const summary = $('management-summary');
+        summary.replaceChildren();
+        if (data.catalog_management_enabled !== true) {
+            const card = node('article', null, 'rounded-xl border border-amber-400/30 bg-amber-400/5 p-4');
+            card.append(node('p', 'Billing setup', 'text-xs font-semibold uppercase tracking-wide text-amber-200'),
+                node('p', 'Incomplete', 'mt-1 text-xl font-bold text-white'),
+                node('p', 'Install the billing tables to load accounts, revenue, and plans.', 'mt-1 text-sm text-gray-300'));
+            summary.append(card);
+            return;
+        }
+
+        const metric = (label, value, detail = '') => {
+            const card = node('article', null, 'rounded-xl border border-slate-700 bg-slate-950/70 p-4');
+            card.append(node('p', label, 'text-xs font-semibold uppercase tracking-wide text-gray-400'),
+                node('p', value, 'mt-1 text-xl font-bold text-white'));
+            if (detail) card.append(node('p', detail, 'mt-1 text-xs text-gray-300'));
+            summary.append(card);
+        };
+        const accountCount = Number(data.subscriber_count);
+        metric('Billing accounts', Number.isSafeInteger(accountCount) && accountCount >= 0
+            ? accountCount.toLocaleString() : 'Unavailable', 'All accounts; recent subscriber details below');
+        const availablePlans = data.plans.filter((plan) => Number(plan.is_available) === 1).length;
+        metric('Available plans', String(availablePlans), data.plans.length + ' configured plans');
+        const totals = Array.isArray(data.revenue_totals) ? data.revenue_totals : [];
+        if (!totals.length) metric('Approved revenue', '—', 'No approved transactions recorded');
+        for (const row of totals) {
+            metric('Approved revenue · ' + row.currency, money(row.total_minor, row.currency),
+                row.total_payments + ' confirmed payments across all time');
+        }
+    }
+
     function renderManagement(data, more) {
         state.management = data;
         if (!more) {
             $('subscribers').replaceChildren();
             $('revenue').replaceChildren();
+            renderManagementSummary(data);
             for (const id of ['plan-id', 'version-plan']) {
                 const select = $(id);
                 const selected = select.value;
@@ -261,10 +294,15 @@ const EchoTraceAdminBilling = (() => {
             }
             fillPlan();
             fillVersion();
-            for (const row of data.payment_counts) $('revenue').append(node('p', row.status + ' payments: ' + row.total));
-            for (const row of data.revenue) $('revenue').append(node('p', row.period + ' · ' + money(row.total_minor, row.currency)
-                + ' · ' + row.total_payments + ' approved payments', 'break-words'));
-            if (!data.revenue.length) $('revenue').append(node('p', 'No approved revenue recorded.'));
+            if (data.catalog_management_enabled !== true) {
+                $('subscribers').append(node('p', 'Subscriber records are unavailable until billing setup is complete.', 'text-sm text-amber-200'));
+                $('revenue').append(node('p', 'Revenue data is unavailable until billing setup is complete.', 'text-sm text-amber-200'));
+            } else {
+                for (const row of data.payment_counts) $('revenue').append(node('p', row.status + ' payments: ' + row.total));
+                for (const row of data.revenue) $('revenue').append(node('p', row.period + ' · ' + money(row.total_minor, row.currency)
+                    + ' · ' + row.total_payments + ' approved payments', 'break-words'));
+                if (!data.revenue.length) $('revenue').append(node('p', 'No approved revenue recorded.'));
+            }
         }
         $('plan-controls').disabled = $('version-controls').disabled = data.catalog_management_enabled !== true;
         for (const account of data.subscribers) {
@@ -296,7 +334,11 @@ const EchoTraceAdminBilling = (() => {
         const cursor = more && idText(state.management?.next_before);
         if (more && !cursor) return;
         state.managementLoading = true;
+        $('management-refresh').disabled = true;
+        $('management-refresh').setAttribute('aria-busy', 'true');
+        $('management-refresh-label').textContent = 'Loading billing data…';
         $('subscriber-more').disabled = true;
+        if (!more) $('management-status').textContent = 'Loading subscriber, revenue, and plan data…';
         try {
             const data = await EchoTraceAPI.get('admin/billing/overview' + (cursor ? '&before=' + encodeURIComponent(cursor) : ''));
             if (!isCurrent(version)) return;
@@ -305,14 +347,19 @@ const EchoTraceAdminBilling = (() => {
             }
             renderManagement(data, more);
             const hasLegacyYearly = data.versions.some((version) => version.billing_interval === 'yearly');
-            $('management-status').textContent = message || [
-                data.enabled ? '' : 'Billing changes are disabled.',
+            $('management-status').textContent = [message,
+                data.catalog_management_enabled !== true
+                    ? 'Billing setup is incomplete. Run backend/cli/migrate_billing.php with the required database confirmation on the server before subscriber, revenue, or plan management can be used.'
+                    : data.enabled
+                        ? ''
+                        : 'Payment decisions and subscription cancellations are disabled; plan catalog settings remain available.',
                 hasLegacyYearly ? 'Historical yearly records remain unchanged; new subscriptions are monthly only.' : ''
             ].filter(Boolean).join(' ');
         } catch (error) {
             if (!isCurrent(version)) return;
             if (!more) {
                 state.management = null;
+                $('management-summary').replaceChildren();
                 $('subscribers').replaceChildren();
                 $('revenue').replaceChildren();
                 $('plan-controls').disabled = $('version-controls').disabled = true;
@@ -322,6 +369,9 @@ const EchoTraceAdminBilling = (() => {
         } finally {
             if (isCurrent(version)) {
                 state.managementLoading = false;
+                $('management-refresh').disabled = false;
+                $('management-refresh').removeAttribute('aria-busy');
+                $('management-refresh-label').textContent = 'Refresh billing data';
                 $('subscriber-more').disabled = false;
             }
         }
@@ -333,7 +383,8 @@ const EchoTraceAdminBilling = (() => {
         if (!canManage || state.manageBusy || state.managementLoading) return;
         const version = session;
         state.manageBusy = true;
-                $('plan-controls').disabled = $('version-controls').disabled = true;
+        $('plan-controls').disabled = $('version-controls').disabled = true;
+        $('management-status').textContent = route === 'cancel' ? 'Saving subscription cancellation…' : 'Saving plan settings…';
         try {
             const response = await EchoTraceAPI.post('admin/billing/' + route, body);
             if (!isCurrent(version)) return;
@@ -494,6 +545,7 @@ const EchoTraceAdminBilling = (() => {
         if (bound) return;
         bound = true;
         $('refresh').addEventListener('click', () => { load(); loadManagement(); });
+        $('management-refresh').addEventListener('click', () => loadManagement(false, 'Billing data refreshed.'));
         $('payment-status').addEventListener('change', () => load());
         $('subscriber-more').addEventListener('click', () => loadManagement(true));
         $('plan-id').addEventListener('change', fillPlan);
@@ -579,6 +631,7 @@ const EchoTraceAdminBilling = (() => {
         leave();
         state = { owner, payments: [], more: false, enabled: false, loading: false, review: null };
         $('payment-status').value = 'pending';
+        $('management-status').textContent = 'Loading subscriber, revenue, and plan data…';
         load();
         loadManagement();
     }
@@ -588,11 +641,14 @@ const EchoTraceAdminBilling = (() => {
         session++;
         closeReview();
         state = null;
-        for (const id of ['queue', 'catalog', 'mode', 'management-status', 'subscribers', 'revenue', 'plan-id', 'version-plan']) $(id).replaceChildren();
+        for (const id of ['queue', 'catalog', 'mode', 'management-status', 'management-summary', 'subscribers', 'revenue', 'plan-id', 'version-plan']) $(id).replaceChildren();
         $('plan-form').reset();
         $('version-form').reset();
         $('plan-controls').disabled = $('version-controls').disabled = true;
         $('subscriber-more').hidden = true;
+        $('management-refresh').disabled = false;
+        $('management-refresh').removeAttribute('aria-busy');
+        $('management-refresh-label').textContent = 'Refresh billing data';
         notice();
         show('catalog-panel', false);
         show('more', false);

@@ -264,11 +264,13 @@ final class BillingService
                 'enabled' => false,
                 'catalog_management_enabled' => false,
                 'subscribers' => [],
+                'subscriber_count' => 0,
                 'next_before' => null,
                 'plans' => [],
                 'versions' => [],
                 'payment_counts' => [],
                 'revenue' => [],
+                'revenue_totals' => [],
             ];
         }
         $accounts = $this->execute('SELECT a.id AS account_id,a.user_id,
@@ -293,6 +295,7 @@ final class BillingService
             'enabled' => echotrace_env('ECHOTRACE_BILLING_ENABLED', '0') === '1',
             'catalog_management_enabled' => true,
             'subscribers' => $accounts,
+            'subscriber_count' => (int)$this->db->query('SELECT COUNT(*) FROM billing_accounts')->fetchColumn(),
             'next_before' => count($accounts) === 25 ? (string)end($accounts)['account_id'] : null,
             'plans' => $this->db->query('SELECT id AS plan_id,code,display_name,is_available FROM billing_plans ORDER BY id')->fetchAll(),
             'versions' => $this->db->query('SELECT v.id AS plan_version_id,v.plan_id,v.billing_interval,v.version_no,
@@ -305,7 +308,10 @@ final class BillingService
                 SUM(i.amount_minor) AS total_minor,COUNT(*) AS total_payments
                 FROM billing_payments p JOIN billing_payment_intents i ON i.id=p.intent_id
                 WHERE p.status='approved' AND p.decided_at IS NOT NULL
-                GROUP BY i.currency,period ORDER BY period DESC,i.currency LIMIT 60")->fetchAll()
+                GROUP BY i.currency,period ORDER BY period DESC,i.currency LIMIT 60")->fetchAll(),
+            'revenue_totals' => $this->db->query("SELECT i.currency,SUM(i.amount_minor) AS total_minor,COUNT(*) AS total_payments
+                FROM billing_payments p JOIN billing_payment_intents i ON i.id=p.intent_id
+                WHERE p.status='approved' AND p.decided_at IS NOT NULL GROUP BY i.currency ORDER BY i.currency")->fetchAll()
         ];
     }
 
