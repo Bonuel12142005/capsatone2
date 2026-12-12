@@ -1,7 +1,7 @@
 // chrome_extension/scripts/background.js
 // EchoTrace Service Worker (Manifest V3)
 
-importScripts('config.js');
+importScripts('config.js', 'review-utils.js');
 
 const DEFAULT_PHP_API = EchoTraceConfig.API_URL;
 const ECHOTRACE_APP_URL = EchoTraceConfig.FRONTEND_URL;
@@ -9,12 +9,13 @@ const ECHOTRACE_OAUTH_ORIGIN = EchoTraceConfig.OAUTH_ORIGIN;
 const PENDING_REPORT_KEY = "pending_dashboard_report";
 const GOOGLE_PENDING_KEY = 'pending_google_web_auth';
 let pendingManualScan = null;
-let googleAuthStarting = false;
+let googleAuthFlowInProgress = false;
 let googleHandoffRedeeming = false;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === 'GOOGLE_WEB_AUTH_START') {
         startGoogleWebAuth(request, sender).then(sendResponse).catch(() => {
+            googleAuthFlowInProgress = false;
             sendResponse({ success: false, error: 'Google sign-in could not be started. Please try again.' });
         });
         return true;
@@ -55,16 +56,16 @@ async function startGoogleWebAuth(request, sender) {
     if (!sender || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup/popup.html')) {
         return { success: false, error_code: 'AUTH_FLOW_FORBIDDEN', error: 'Google sign-in must be started from the EchoTrace extension popup.' };
     }
-    if (googleAuthStarting || googleHandoffRedeeming) return { success: false, error_code: 'AUTH_FLOW_IN_PROGRESS', error: 'A Google sign-in flow is already in progress.' };
-    googleAuthStarting = true;
+    if (googleAuthFlowInProgress) return { success: false, error_code: 'AUTH_FLOW_IN_PROGRESS', error: 'A Google sign-in flow is already in progress.' };
+    googleAuthFlowInProgress = true;
     try {
         const saved = await chrome.storage.session.get(GOOGLE_PENDING_KEY);
         const existing = saved[GOOGLE_PENDING_KEY];
         if (isLiveGoogleFlow(existing)) return { success: false, error_code: 'AUTH_FLOW_IN_PROGRESS', error: 'A Google sign-in flow is already in progress.' };
         if (existing) {
             // An expired flow is no longer redeemable; close its tab before allowing a retry.
-            await chrome.storage.session.remove(GOOGLE_PENDING_KEY);
             if (Number.isInteger(existing.tabId)) await chrome.tabs.remove(existing.tabId).catch(() => {});
+            await chrome.storage.session.remove(GOOGLE_PENDING_KEY);
         }
 
         const flowId = randomWebToken();
@@ -85,10 +86,8 @@ async function startGoogleWebAuth(request, sender) {
         return { success: true, started: true };
     } catch (_) {
         await chrome.storage.session.remove(GOOGLE_PENDING_KEY).catch(() => {});
+        googleAuthFlowInProgress = false;
         return { success: false, error_code: 'AUTH_FLOW_START_FAILED', error: 'Google sign-in could not be started. Please try again.' };
-    } finally {
-        // Session storage owns the flow after launch so an expired flow can always be retried.
-        googleAuthStarting = false;
     }
 }
 
@@ -117,6 +116,7 @@ async function finishGoogleWebFlow(request, sender) {
         return { success: false };
     }
     await chrome.storage.session.remove(GOOGLE_PENDING_KEY);
+    googleAuthFlowInProgress = false;
     return { success: true };
 }
 
@@ -178,6 +178,7 @@ async function processGoogleWebHandoff(request, sender) {
     } finally {
         if (redemptionTimeout) clearTimeout(redemptionTimeout);
         await chrome.storage.session.remove(GOOGLE_PENDING_KEY).catch(() => {});
+        googleAuthFlowInProgress = false;
     }
 }
 
@@ -215,7 +216,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     chrome.storage.session.get(GOOGLE_PENDING_KEY).then((stored) => {
         const pending = stored[GOOGLE_PENDING_KEY];
         if (pending?.tabId === tabId && !pending.redeeming) {
-            return chrome.storage.session.remove(GOOGLE_PENDING_KEY);
+            chrome.storage.session.remove(GOOGLE_PENDING_KEY);
+            googleAuthFlowInProgress = false;
         }
     }).catch(() => {});
 });
@@ -492,6 +494,12 @@ async function handleScan(data, items, sender) {
         }
 
         if (result.success) {
+            const verification = EchoTraceUtils.buildVerification(
+                Array.isArray(result.results) ? result.results : [],
+                data.exact_duplicates_removed
+            );
+            result.results = verification.results;
+            result.verification_summary = verification.summary;
             result.product_title = data && data.title ? data.title : "Product";
             result.source_url = data && data.url ? data.url : "";
             chrome.storage.local.set({ last_scan_result: result });

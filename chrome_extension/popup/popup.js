@@ -185,11 +185,12 @@ const updateProgressStage = (stage, title, desc, percent) => {
 const handlePopupScanClick = () => {
     const scanBtn = document.getElementById('popup-scan-btn');
     const scanBtnText = document.getElementById('popup-scan-btn-text');
-    const progressCard = document.getElementById('scanning-progress');
 
     if (!scanBtn || scanBtn.disabled) return;
 
     scanBtn.disabled = true;
+    scanBtn.classList.add('is-scanning');
+    scanBtn.setAttribute('aria-busy', 'true');
     if (scanBtnText) scanBtnText.textContent = 'Scanning in progress…';
 
     updateProgressStage(1, 'Detecting platform…', 'Validating product review elements', 25);
@@ -300,7 +301,11 @@ const resetScanUI = () => {
     const scanBtnText = document.getElementById('popup-scan-btn-text');
     const progressCard = document.getElementById('scanning-progress');
 
-    if (scanBtn) scanBtn.disabled = false;
+    if (scanBtn) {
+        scanBtn.disabled = false;
+        scanBtn.classList.remove('is-scanning');
+        scanBtn.setAttribute('aria-busy', 'false');
+    }
     if (scanBtnText) scanBtnText.textContent = 'Scan Reviews';
     if (progressCard) progressCard.classList.add('hidden');
 };
@@ -480,7 +485,7 @@ const openSettingsPane = () => {
                 const manifest = chrome.runtime.getManifest();
                 versionEl.textContent = `v${manifest.version}`;
             } catch (_) {
-                versionEl.textContent = 'v1.0.2';
+                versionEl.textContent = 'v1.0.6';
             }
         }
 
@@ -839,9 +844,12 @@ const displayScanResults = (data) => {
     const reviewCount = document.getElementById('results-review-count');
 
     const ratioGenuineLabel = document.getElementById('ratio-label-genuine');
+    const ratioUncertainLabel = document.getElementById('ratio-label-uncertain');
     const ratioFakeLabel = document.getElementById('ratio-label-fake');
     const ratioBarGenuine = document.getElementById('ratio-bar-genuine');
+    const ratioBarUncertain = document.getElementById('ratio-bar-uncertain');
     const ratioBarFake = document.getElementById('ratio-bar-fake');
+    const trustNote = document.getElementById('results-trust-note');
 
     const statTotal = document.getElementById('stat-total');
     const statFake = document.getElementById('stat-fake');
@@ -851,31 +859,17 @@ const displayScanResults = (data) => {
     const flaggedSection = document.getElementById('flagged-reviews-section');
     const flaggedCountLabel = document.getElementById('flagged-count-label');
     const flaggedList = document.getElementById('flagged-reviews-list');
+    const verificationCard = document.getElementById('verification-card');
+    const verificationCorroborated = document.getElementById('verification-corroborated');
+    const verificationSimilar = document.getElementById('verification-similar');
+    const verificationExact = document.getElementById('verification-exact');
+    const verificationNote = document.getElementById('verification-note');
 
     if (!panel) return;
     if (scanningProgress) scanningProgress.classList.add('hidden');
 
-    const trustScore = parseFloat(data.trust_score || 0);
-    if (scoreEl) {
-        animateValue(scoreEl, 0, trustScore, 650);
-    }
-
-    if (circleEl) {
-        circleEl.classList.remove('warn', 'danger');
-        if (trustScore < 50) circleEl.classList.add('danger');
-        else if (trustScore < 80) circleEl.classList.add('warn');
-    }
-
     if (titleEl) {
         titleEl.textContent = data.product_title || data.product?.title || 'Product Audit';
-    }
-
-    const riskLevel = (data.overall_risk_level || (trustScore >= 80 ? 'Low Risk' : (trustScore >= 50 ? 'Moderate Risk' : 'High Risk'))).toUpperCase();
-    if (riskBadge) {
-        riskBadge.textContent = riskLevel;
-        riskBadge.classList.remove('warn', 'danger');
-        if (riskLevel.includes('HIGH')) riskBadge.classList.add('danger');
-        else if (riskLevel.includes('MEDIUM') || riskLevel.includes('MODERATE')) riskBadge.classList.add('warn');
     }
 
     const avgRating = data.metrics?.average_rating || data.rating || null;
@@ -889,14 +883,56 @@ const displayScanResults = (data) => {
         }
     }
 
-    const results = Array.isArray(data.results) ? data.results : [];
-    const total = (data.metrics?.total_scanned) || results.length || 0;
-    const fake = (data.metrics?.fake_detected) || results.filter(r => r.is_fake && !(Number(r.confidence_score) >= 40 && Number(r.confidence_score) <= 60)).length;
-    const genuine = (data.metrics?.genuine_detected) || results.filter(r => !r.is_fake && !(Number(r.confidence_score) >= 40 && Number(r.confidence_score) <= 60)).length;
-    const uncertain = (data.metrics?.uncertain_detected) || (total - fake - genuine > 0 ? total - fake - genuine : 0);
+    const rawResults = Array.isArray(data.results) ? data.results : [];
+    const verification = EchoTraceUtils.buildVerification(
+        rawResults,
+        data.verification_summary?.exact_duplicate_rows_removed ?? data.exact_duplicates_removed ?? 0
+    );
+    const results = verification.results;
+    const verificationSummary = verification.summary;
+    const metricCount = (key, fallback) => {
+        const value = data.metrics?.[key];
+        return value !== null && value !== undefined && Number.isFinite(Number(value))
+            ? Math.max(0, Math.floor(Number(value)))
+            : fallback;
+    };
+    const total = metricCount('total_scanned', results.length);
+    const fake = metricCount('fake_detected', EchoTraceUtils.flaggedResults(results).length);
+    const genuine = metricCount('genuine_detected', results.filter(r => EchoTraceUtils.classificationLabel(r) === 'Likely Genuine').length);
+    const uncertain = metricCount('uncertain_detected', results.filter(r => EchoTraceUtils.classificationLabel(r) === 'Uncertain').length);
+    const decisive = fake + genuine;
+    const trustScore = Number.parseFloat(data.trust_score);
+    const trustAvailable = decisive > 0 && data.trust_score_available !== false && data.metrics?.trust_score_available !== false && Number.isFinite(trustScore);
 
-    const genuinePct = total > 0 ? Math.round((genuine / total) * 100) : 100;
+    if (scoreEl) {
+        if (trustAvailable) animateValue(scoreEl, 0, trustScore, 650);
+        else scoreEl.textContent = '--';
+    }
+    if (circleEl) {
+        circleEl.classList.remove('warn', 'danger', 'insufficient');
+        if (!trustAvailable) circleEl.classList.add('insufficient');
+        else if (trustScore < 50) circleEl.classList.add('danger');
+        else if (trustScore < 80) circleEl.classList.add('warn');
+        circleEl.setAttribute('aria-label', trustAvailable
+            ? `Trust estimate ${trustScore.toFixed(1)} percent from ${decisive} decisive reviews; ${uncertain} uncertain excluded.`
+            : `Trust estimate unavailable; ${uncertain} reviews remain uncertain.`);
+    }
+
+    const riskLevel = (!trustAvailable ? 'Not evaluated' : (data.overall_risk_level || (trustScore >= 80 ? 'Low Risk' : (trustScore >= 50 ? 'Moderate Risk' : 'High Risk')))).toUpperCase();
+    if (riskBadge) {
+        riskBadge.textContent = riskLevel;
+        riskBadge.classList.remove('warn', 'danger', 'neutral');
+        if (riskLevel.includes('HIGH')) riskBadge.classList.add('danger');
+        else if (riskLevel.includes('MEDIUM') || riskLevel.includes('MODERATE')) riskBadge.classList.add('warn');
+        else if (riskLevel.includes('NOT EVALUATED')) riskBadge.classList.add('neutral');
+    }
+
+    const genuinePct = total > 0 ? Math.round((genuine / total) * 100) : 0;
+    const uncertainPct = total > 0 ? Math.round((uncertain / total) * 100) : 0;
     const fakePct = total > 0 ? Math.round((fake / total) * 100) : 0;
+    const genuineWidth = total > 0 ? (genuine / total) * 100 : 0;
+    const uncertainWidth = total > 0 ? (uncertain / total) * 100 : 0;
+    const fakeWidth = total > 0 ? (fake / total) * 100 : 0;
 
     if (reviewCount) {
         const target = data.target || currentReviewTarget;
@@ -908,35 +944,66 @@ const displayScanResults = (data) => {
     }
 
     if (ratioGenuineLabel) ratioGenuineLabel.textContent = `✅ ${genuinePct}% Genuine (${genuine})`;
+    if (ratioUncertainLabel) ratioUncertainLabel.textContent = `? ${uncertainPct}% Uncertain (${uncertain})`;
     if (ratioFakeLabel) ratioFakeLabel.textContent = `🚨 ${fakePct}% Suspicious (${fake})`;
-    if (ratioBarGenuine) ratioBarGenuine.style.width = `${genuinePct}%`;
-    if (ratioBarFake) ratioBarFake.style.width = `${fakePct}%`;
+    if (ratioBarGenuine) ratioBarGenuine.style.width = `${genuineWidth}%`;
+    if (ratioBarUncertain) ratioBarUncertain.style.width = `${uncertainWidth}%`;
+    if (ratioBarFake) ratioBarFake.style.width = `${fakeWidth}%`;
+    const ratioBar = document.querySelector('.ratio-bar');
+    if (ratioBar) ratioBar.setAttribute('aria-label', `${genuine} likely genuine, ${uncertain} uncertain, ${fake} suspicious out of ${total} analyzed reviews`);
+    if (trustNote) {
+        trustNote.textContent = decisive === 0
+            ? 'No decisive model results yet. Uncertain reviews are excluded from trust; inspect their visible platform context. This is not model accuracy.'
+            : `Trust uses ${decisive} decisive review${decisive === 1 ? '' : 's'}; ${uncertain} uncertain review${uncertain === 1 ? '' : 's'} excluded. Check their visible platform context before deciding. This is not model accuracy.`;
+    }
+    const scoreLabel = document.querySelector('.results-score-label');
+    if (scoreLabel) scoreLabel.title = `Trust is calculated from ${decisive} decisive review${decisive === 1 ? '' : 's'}; uncertain reviews are excluded.`;
 
     if (statTotal) statTotal.textContent = total;
     if (statFake) statFake.textContent = fake;
     if (statGenuine) statGenuine.textContent = genuine;
     if (statUncertain) statUncertain.textContent = uncertain;
 
-    // Flagged reviews
-    const flaggedReviews = results.filter(r => {
-        const p = Number(r.confidence_score);
-        return r.is_fake && !(p >= 40 && p <= 60);
-    });
+    if (verificationCard) {
+        if (verificationCorroborated) verificationCorroborated.textContent = verificationSummary.corroborated_suspicious_count;
+        if (verificationSimilar) verificationSimilar.textContent = verificationSummary.similar_text_count;
+        if (verificationExact) verificationExact.textContent = verificationSummary.exact_duplicate_rows_removed;
+        if (verificationNote) {
+            verificationNote.textContent = verificationSummary.model_only_flag_count + ' model-only flags; '
+                + verificationSummary.uncertain_count + ' uncertain. '
+                + (uncertain > 0 ? 'Uncertain scores did not cross a decisive model boundary and are not counted as fake, genuine, or in the trust estimate. ' : '')
+                + 'Similar wording and model results are clues, not proof.';
+        }
+        verificationCard.classList.remove('hidden');
+    }
+
+    // Show every review that has a model flag, a similarity match, or an uncertain score.
+    const evidenceReviews = EchoTraceUtils.evidenceReviewResults(results);
 
     if (flaggedSection && flaggedCountLabel && flaggedList) {
-        if (flaggedReviews.length > 0) {
-            flaggedCountLabel.textContent = `⚠️ Flagged Suspicious Reviews (${flaggedReviews.length})`;
+        if (evidenceReviews.length > 0) {
+            flaggedCountLabel.textContent = `Review evidence to inspect (${evidenceReviews.length})`;
             flaggedSection.classList.remove('hidden');
             flaggedList.innerHTML = '';
-            flaggedReviews.slice(0, 5).forEach(r => {
+            flaggedList.classList.add('hidden');
+            document.getElementById('toggle-flagged-arrow').textContent = '▼';
+            document.getElementById('toggle-flagged-btn').setAttribute('aria-expanded', 'false');
+            evidenceReviews.slice(0, 5).forEach(r => {
                 const item = document.createElement('div');
                 item.className = 'flagged-item';
                 const snippet = (r.text || '').length > 100 ? (r.text || '').substring(0, 100) + '…' : (r.text || '');
-                const reasons = (r.fake_reasons && r.fake_reasons.length > 0) ? r.fake_reasons.slice(0, 2) : ['Pattern match'];
+                const verification = r.review_verification || {};
+                const modelReasons = Array.isArray(r.fake_reasons) ? r.fake_reasons.slice(0, 1) : [];
+                const evidenceReasons = Array.isArray(verification.evidence) ? verification.evidence : [];
+                const reasons = modelReasons.concat(evidenceReasons).slice(0, 3);
 
                 const textEl = document.createElement('div');
                 textEl.className = 'flagged-item-text';
                 textEl.textContent = `"${snippet}"`;
+
+                const statusEl = document.createElement('div');
+                statusEl.className = `verification-status-tag status-${verification.status || 'needs_review'}`;
+                statusEl.textContent = verification.label || 'Needs manual review';
 
                 const tagsEl = document.createElement('div');
                 tagsEl.className = 'flagged-item-reasons';
@@ -947,12 +1014,14 @@ const displayScanResults = (data) => {
                     tagsEl.appendChild(tag);
                 });
 
+                item.appendChild(statusEl);
                 item.appendChild(textEl);
                 item.appendChild(tagsEl);
                 flaggedList.appendChild(item);
             });
         } else {
             flaggedSection.classList.add('hidden');
+            flaggedList.innerHTML = '';
         }
     }
 
@@ -962,15 +1031,18 @@ const displayScanResults = (data) => {
 const toggleFlaggedReviews = () => {
     const list = document.getElementById('flagged-reviews-list');
     const arrow = document.getElementById('toggle-flagged-arrow');
+    const button = document.getElementById('toggle-flagged-btn');
     if (!list) return;
 
     const isHidden = list.classList.contains('hidden');
     if (isHidden) {
         list.classList.remove('hidden');
         if (arrow) arrow.textContent = '▲';
+        if (button) button.setAttribute('aria-expanded', 'true');
     } else {
         list.classList.add('hidden');
         if (arrow) arrow.textContent = '▼';
+        if (button) button.setAttribute('aria-expanded', 'false');
     }
 };
 
