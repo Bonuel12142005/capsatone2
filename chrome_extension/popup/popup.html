@@ -69,86 +69,6 @@
                     title="Cancel review extraction">Cancel</button>
             </section>
 
-            <!-- Scan Results Panel -->
-            <section id="scan-results-panel" class="results-card hidden" aria-live="polite">
-                <div class="results-header">
-                    <div class="results-header-left">
-                        <span class="results-sparkle">🛡️</span>
-                        <span class="results-title">Analysis Summary</span>
-                    </div>
-                    <button id="close-results-btn" class="results-close" title="Dismiss results"
-                        aria-label="Dismiss results">✕</button>
-                </div>
-
-                <!-- Product Name -->
-                <div id="results-product-title" class="results-product-name" title="Product Title">Product Review Audit
-                </div>
-
-                <!-- Trust Score Row -->
-                <div class="results-score-row">
-                    <div class="results-score-circle" id="results-score-circle">
-                        <span id="results-score-value">--</span>
-                        <span class="results-score-label">Trust</span>
-                    </div>
-                    <div class="results-meta">
-                        <div class="results-badges-row">
-                            <span id="results-risk-badge" class="results-risk-badge">LOW RISK</span>
-                            <span id="results-rating-badge" class="results-rating-badge hidden">⭐ 4.5 → 🛡️ 4.2</span>
-                        </div>
-                        <div id="results-review-count" class="results-review-count">0 reviews analyzed</div>
-                    </div>
-                </div>
-
-                <!-- Genuine vs Fake Ratio Bar -->
-                <div class="ratio-container">
-                    <div class="ratio-labels">
-                        <span class="ratio-label-genuine" id="ratio-label-genuine">✅ 0% Genuine</span>
-                        <span class="ratio-label-fake" id="ratio-label-fake">🚨 0% Suspicious</span>
-                    </div>
-                    <div class="ratio-bar">
-                        <div id="ratio-bar-genuine" class="ratio-fill-genuine" style="width: 100%;"></div>
-                        <div id="ratio-bar-fake" class="ratio-fill-fake" style="width: 0%;"></div>
-                    </div>
-                </div>
-
-                <!-- Stats 4-Column Grid: Scanned, Fake, Genuine, Uncertain -->
-                <div class="stats-grid">
-                    <div class="stat-box">
-                        <span class="stat-value" id="stat-total">0</span>
-                        <span class="stat-label">Scanned</span>
-                    </div>
-                    <div class="stat-box stat-fake">
-                        <span class="stat-value" id="stat-fake">0</span>
-                        <span class="stat-label">Suspicious</span>
-                    </div>
-                    <div class="stat-box stat-genuine">
-                        <span class="stat-value" id="stat-genuine">0</span>
-                        <span class="stat-label">Genuine</span>
-                    </div>
-                    <div class="stat-box stat-uncertain">
-                        <span class="stat-value" id="stat-uncertain">0</span>
-                        <span class="stat-label">Uncertain</span>
-                    </div>
-                </div>
-
-                <!-- Flagged Suspicious Reviews Dropdown -->
-                <div id="flagged-reviews-section" class="flagged-section hidden">
-                    <button id="toggle-flagged-btn" class="toggle-flagged-btn" type="button">
-                        <span id="flagged-count-label">⚠️ View Flagged Fake Reviews (0)</span>
-                        <span id="toggle-flagged-arrow">▼</span>
-                    </button>
-                    <div id="flagged-reviews-list" class="flagged-list hidden"></div>
-                </div>
-
-                <!-- Actions: View Results Modal & View Full Report in Dashboard -->
-                <div class="results-actions">
-                    <button type="button" id="results-view-modal-btn" class="btn secondary-btn"
-                        style="flex: 1; padding: 9px 8px; font-size: 11px;">🔍 View Modal</button>
-                    <a id="results-view-report" href="#" class="btn primary-btn results-report-btn"
-                        style="flex: 2; padding: 9px 12px; font-size: 11px;">📊 Full Report</a>
-                </div>
-            </section>
-
             <!-- Connection Status Banner -->
             <div id="connection-banner" class="status-banner info">
                 Checking EchoTrace API...
@@ -181,7 +101,7 @@
                 </div>
 
                 <!-- Primary Action Button -->
-                <button id="popup-scan-btn" class="btn primary-scan-btn">
+                <button type="button" id="popup-scan-btn" class="btn primary-scan-btn" aria-busy="false">
                     <span class="btn-icon" aria-hidden="true">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -202,6 +122,80 @@
                     </button>
                 </div>
             </div>
+
+            <!-- Results follow the scan controls so the primary action stays in view. -->
+            <section id="scan-results-panel" class="results-card hidden" aria-live="polite">
+                <div class="results-header">
+                    <div class="results-header-left">
+                        <span class="results-sparkle" aria-hidden="true">🛡️</span>
+                        <span class="results-title">Analysis Summary</span>
+                    </div>
+                    <button type="button" id="close-results-btn" class="results-close" title="Dismiss results"
+                        aria-label="Dismiss results">✕</button>
+                </div>
+
+                <div id="results-product-title" class="results-product-name" title="Product Title">Product Review Audit</div>
+
+                <div class="results-score-row">
+                    <div class="results-score-circle" id="results-score-circle">
+                        <span id="results-score-value">--</span>
+                        <span class="results-score-label">Trust</span>
+                    </div>
+                    <div class="results-meta">
+                        <div class="results-badges-row">
+                            <span id="results-risk-badge" class="results-risk-badge">LOW RISK</span>
+                            <span id="results-rating-badge" class="results-rating-badge hidden">⭐ 4.5 → 🛡️ 4.2</span>
+                        </div>
+                        <div id="results-review-count" class="results-review-count">0 reviews analyzed</div>
+                    </div>
+                </div>
+                <p id="results-trust-note" class="results-trust-note" aria-live="polite"></p>
+
+                <div class="ratio-container">
+                    <div class="ratio-labels">
+                        <span class="ratio-label-genuine" id="ratio-label-genuine">0% Genuine</span>
+                        <span class="ratio-label-uncertain" id="ratio-label-uncertain">0% Uncertain</span>
+                        <span class="ratio-label-fake" id="ratio-label-fake">0% Suspicious</span>
+                    </div>
+                    <div class="ratio-bar" role="img" aria-label="Review classification distribution">
+                        <div id="ratio-bar-genuine" class="ratio-fill-genuine" style="width: 0%;"></div>
+                        <div id="ratio-bar-uncertain" class="ratio-fill-uncertain" style="width: 0%;"></div>
+                        <div id="ratio-bar-fake" class="ratio-fill-fake" style="width: 0%;"></div>
+                    </div>
+                </div>
+
+                <div class="stats-grid">
+                    <div class="stat-box"><span class="stat-value" id="stat-total">0</span><span class="stat-label">Scanned</span></div>
+                    <div class="stat-box stat-fake"><span class="stat-value" id="stat-fake">0</span><span class="stat-label">Suspicious</span></div>
+                    <div class="stat-box stat-genuine"><span class="stat-value" id="stat-genuine">0</span><span class="stat-label">Genuine</span></div>
+                    <div class="stat-box stat-uncertain"><span class="stat-value" id="stat-uncertain">0</span><span class="stat-label">Uncertain</span></div>
+                </div>
+
+                <section id="verification-card" class="verification-card hidden" aria-live="polite" aria-label="Review evidence verification">
+                    <div class="verification-heading">Review Evidence Check</div>
+                    <div class="verification-metrics">
+                        <div class="verification-metric"><strong id="verification-corroborated">0</strong><span>Model + wording match</span></div>
+                        <div class="verification-metric"><strong id="verification-similar">0</strong><span>In similar-text groups</span></div>
+                        <div class="verification-metric"><strong id="verification-exact">0</strong><span>Exact copies skipped</span></div>
+                    </div>
+                    <p id="verification-note" class="verification-note"></p>
+                </section>
+
+                <div id="flagged-reviews-section" class="flagged-section hidden">
+                    <button id="toggle-flagged-btn" class="toggle-flagged-btn" type="button" aria-expanded="false" aria-controls="flagged-reviews-list">
+                        <span id="flagged-count-label">Review evidence to inspect (0)</span>
+                        <span id="toggle-flagged-arrow" aria-hidden="true">▼</span>
+                    </button>
+                    <div id="flagged-reviews-list" class="flagged-list hidden"></div>
+                </div>
+
+                <div class="results-actions">
+                    <button type="button" id="results-view-modal-btn" class="btn secondary-btn"
+                        style="flex: 1; padding: 9px 8px; font-size: 11px;">View on page</button>
+                    <a id="results-view-report" href="#" class="btn primary-btn results-report-btn"
+                        style="flex: 2; padding: 9px 12px; font-size: 11px;">Full Report</a>
+                </div>
+            </section>
 
             <!-- Login Box (Not logged in) -->
             <div id="status-login" class="pane">
@@ -348,7 +342,7 @@
                         </div>
                         <div class="settings-row">
                             <span class="settings-label">Version</span>
-                            <span class="settings-val" id="settings-ext-version">v1.0.2</span>
+                            <span class="settings-val" id="settings-ext-version">v1.0.6</span>
                         </div>
                         <div class="settings-row">
                             <span class="settings-label">Marketplaces</span>
@@ -377,6 +371,7 @@
         </footer>
     </div>
     <script src="../scripts/config.js"></script>
+    <script src="../scripts/review-utils.js"></script>
     <script src="popup.js"></script>
 </body>
 

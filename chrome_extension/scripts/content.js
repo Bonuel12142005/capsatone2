@@ -8,6 +8,8 @@ var echoTraceInstanceId = 'et-' + Date.now() + '-' + Math.random().toString(16).
 var echoTraceIntervalIds = [];
 var echoTraceNavigationTimeout = null;
 var echoTraceDisposed = false;
+var echoTraceButtonObserver = null;
+var echoTraceObservedRoot = null;
 
 function isExtensionContextValid() {
     try {
@@ -27,7 +29,11 @@ function disposeInvalidExtensionContext() {
         echoTraceNavigationTimeout = null;
     }
     document.removeEventListener('DOMContentLoaded', injectFloatingButton);
-    var ownButton = document.getElementById('echotrace-btn');
+    if (echoTraceButtonObserver) echoTraceButtonObserver.disconnect();
+    echoTraceButtonObserver = null;
+    echoTraceObservedRoot = null;
+    var ownButton = document.getElementById('echotrace-btn') || window.__echoTraceFloatingButton;
+    window.__echoTraceFloatingButton = null;
     if (ownButton && ownButton.dataset.echotraceInstance === echoTraceInstanceId) {
         ownButton.remove();
         removeEchoTraceModal();
@@ -165,7 +171,7 @@ function extractShopeeReviews() {
 
     var section = findShopeeRatingsSection();
     if (!section) {
-        console.warn('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic(diagnostics));
+        console.warn('[EchoTrace][Shopee] Diagnostic:', diagnostics);
         return reviews;
     }
     diagnostics.review_section = 'found';
@@ -174,23 +180,16 @@ function extractShopeeReviews() {
     console.log('[EchoTrace][Shopee] Found', cards.length, 'review cards in', Date.now() - startTime, 'ms');
 
     if (cards.length === 0) {
-        // Keep diagnostics structural; never log review text or page markup.
-        console.warn('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic({
-            site: 'shopee',
-            page_state: diagnostics.page_state,
-            review_section: 'found',
-            section_tag: section.tagName || null,
-            section_child_count: section.children ? section.children.length : 0,
-            candidate_containers: 0,
-            valid_reviews: 0
-        }));
+        // Log first container for diagnostic
+        console.warn('[EchoTrace][Shopee] No review cards extracted. First container outerHTML:',
+            section.outerHTML ? section.outerHTML.slice(0, 500) : '(unavailable)');
         return reviews;
     }
 
     cards.forEach(function(card, i) {
         var text = extractTextFromCard(card);
 
-        if (!text) {
+        if (!text || !EchoTraceUtils.isLikelyReviewBody(text)) {
             rejected++; reasons.no_text = (reasons.no_text || 0) + 1; return;
         }
         if (text.length < 4) {
@@ -245,7 +244,7 @@ function extractShopeeReviews() {
     diagnostics.candidate_containers = cards.length;
     diagnostics.candidates_with_text = cards.length - (reasons.no_text || 0);
     diagnostics.valid_reviews = reviews.length;
-    console.log('[EchoTrace][Shopee] Diagnostic: ' + EchoTraceUtils.serializeDiagnostic(diagnostics));
+    console.log('[EchoTrace][Shopee] Diagnostic:', diagnostics);
 
     return reviews;
 }
@@ -261,27 +260,53 @@ function extractTextFromCard(card) {
         '[class*="review-comment"]', '[class*="rating__comment"]',
         '[class*="rating-comment"]', '[class*="comment-text"]',
         '[data-testid*="comment"]',
-        '[class*="review-content"]', '[class*="review-body"]', '[class*="content"]',
+        '[class*="review-content"]', '[class*="review-body"]',
         '[class*="comment-content"]', '[class*="cmt-content"]',
-        'p', 'span[class*="text"]'
+        '[data-testid="review-text"]', '[data-testid="review-content"]',
+        '.YNedDV'
     ];
 
     for (var ci = 0; ci < contentSelectors.length; ci++) {
         var els = Array.from(card.querySelectorAll(contentSelectors[ci]));
         // Pick the one with the most text that isn't just a rating number
         for (var ei = 0; ei < els.length; ei++) {
-            var t = normalizeText(els[ei].innerText || els[ei].textContent || '');
-            if (t.length >= 10 && !/^[\d.]+$/.test(t)) {
+            var t = contentSelectors[ci] === '.YNedDV'
+                ? extractShopeeBodyCandidate(els[ei])
+                : normalizeText(els[ei].innerText || els[ei].textContent || '');
+            t = EchoTraceUtils.cleanReviewText(t);
+            if (EchoTraceUtils.isLikelyReviewBody(t)) {
                 return t;
             }
         }
     }
 
-    // Final fallback: use innerText of the whole card, minus very short lines
+    // Whole-card text is unsafe because it mixes review content with metadata.
+    /*
     var lines = (card.innerText || card.textContent || '').split('\r\n')
         .map(function(l) { return l.trim(); })
         .filter(function(l) { return l.length > 15 && !/^[\d.★☆\s]+$/.test(l); });
     return lines.join(' ').trim();
+    */
+    return '';
+}
+
+// Shopee's current structured review body uses .YNedDV. Its child labels
+// (span.K5v3lN) are metadata; only adjacent unlabeled values are review text.
+function extractShopeeBodyCandidate(body) {
+    var labels = Array.from(body.querySelectorAll('span.K5v3lN'));
+    if (!labels.length) return normalizeText(body.innerText || body.textContent || '');
+
+    var values = [];
+    labels.forEach(function(label) {
+        var parent = label.parentElement;
+        if (!parent) return;
+        Array.from(parent.children).forEach(function(child) {
+            if (child === label || child.matches('span.K5v3lN')) return;
+            var value = normalizeText(child.innerText || child.textContent || '');
+            if (value && !values.includes(value)) values.push(value);
+        });
+    });
+    return normalizeText(values.join(' '));
 }
 
 // ── Shopee DOM diagnostic helper ──────────────────────────────────────────────
@@ -291,7 +316,7 @@ function extractTextFromCard(card) {
 function installShopeeDiagnostic() {
     window.__echoTraceDiag = function() {
         console.group('[EchoTrace][Shopee] DOM Diagnostic');
-        console.log('Page origin:', window.location.origin);
+        console.log('URL:', window.location.href);
 
         // Find ratings section candidates
         var candidates = Array.from(document.querySelectorAll('*')).filter(function(el) {
@@ -301,7 +326,7 @@ function installShopeeDiagnostic() {
         console.log('Ratings section candidates:', candidates.length);
         candidates.forEach(function(el, i) {
             console.log('  Candidate', i, '| tag:', el.tagName, '| class:', el.className.slice(0, 80),
-                '| children:', el.children.length, '| text length:', (el.innerText || '').length);
+                '| children:', el.children.length, '| text preview:', el.innerText.slice(0, 60));
         });
 
         // Find the main ratings section
@@ -316,7 +341,8 @@ function installShopeeDiagnostic() {
             var textLen = (child.innerText || '').trim().length;
             console.log('  Child', i, '| tag:', child.tagName,
                 '| class:', (child.className || '').slice(0, 60),
-                '| svgs:', starCount, '| textLen:', textLen);
+                '| svgs:', starCount, '| textLen:', textLen,
+                '| text:', (child.innerText || '').slice(0, 60));
         });
 
         // Run the structural extractor and show what it found
@@ -325,7 +351,7 @@ function installShopeeDiagnostic() {
         cards.forEach(function(card, i) {
             var txt = extractTextFromCard(card);
             console.log('  Card', i, '| class:', (card.className || '').slice(0, 60),
-                '| text length:', txt.length);
+                '| text:', txt.slice(0, 80) || '(no text)');
         });
 
         console.groupEnd();
@@ -738,7 +764,12 @@ function extractReviewsForSite(site) {
     else if (site === 'amazon')     reviews = extractAmazonReviews();
     else if (site === 'tiktokshop') reviews = extractTikTokShopReviews();
     else reviews = extractGenericMarketplaceReviews(site);
-    return reviews;
+    return reviews.map(function(review) {
+        var text = EchoTraceUtils.cleanReviewText(review && review.text);
+        return text ? Object.assign({}, review, { text: text }) : null;
+    }).filter(function(review) {
+        return review && EchoTraceUtils.isLikelyReviewBody(review.text);
+    });
 }
 
 function extractReviews(target) {
@@ -746,7 +777,18 @@ function extractReviews(target) {
     var reviews = extractReviewsForSite(site);
     var deduplication = EchoTraceUtils.deduplicateReviews(reviews);
     var maxTarget = target ? parseInt(target, 10) : 50;
-    return deduplication.reviews.slice(0, maxTarget);
+    var selectedReviews = deduplication.reviews.slice(0, maxTarget);
+    var selectedKeys = new Set(selectedReviews.map(function(review) {
+        return EchoTraceUtils.normalizeText(review.text).toLocaleLowerCase();
+    }));
+    var selectedDuplicatesRemoved = 0;
+    deduplication.duplicateCountByKey.forEach(function(count, key) {
+        if (selectedKeys.has(key)) selectedDuplicatesRemoved += count;
+    });
+    return {
+        reviews: selectedReviews,
+        duplicatesRemoved: selectedDuplicatesRemoved
+    };
 }
 
 // ── Product metadata ──────────────────────────────────────────────────────────
@@ -797,7 +839,8 @@ function scrapeProductData() {
     }
 
     var targetCount = window.__echoTraceConfiguredTarget || 10;
-    var reviews = extractReviews(targetCount);
+    var extraction = extractReviews(targetCount);
+    var reviews = extraction.reviews;
 
     var extractionFailed = false;
     if (reviews.length === 0 && site === 'shopee') {
@@ -817,6 +860,7 @@ function scrapeProductData() {
         reviews: reviews,
         reviews_extracted: reviews.length,
         reviews_accessible: reviews.length,
+        exact_duplicates_removed: extraction.duplicatesRemoved,
         target: targetCount,
         extraction_failed: extractionFailed,
         extraction_note: extractionFailed
@@ -866,6 +910,7 @@ function setBtn(btn, state, _legacyLabel, supportingLabel) {
     var supportEl = btn.querySelector('#et-btn-support');
     var actionEl = btn.querySelector('#et-btn-action');
     btn.classList.remove('et-btn-pulse', 'et-btn-scanning', 'et-btn-error');
+    btn.setAttribute('aria-busy', state === 'scanning' ? 'true' : 'false');
 
     var defaultLabels = {
         ready: 'Scan Reviews',
@@ -938,18 +983,49 @@ function setBtn(btn, state, _legacyLabel, supportingLabel) {
     btn.setAttribute('aria-label', (support ? text + '. ' + support : text) + (showAction ? '. View Results' : ''));
 }
 
+function observeFloatingButtonHost() {
+    var root = document.documentElement;
+    if (!root || root === echoTraceObservedRoot) return;
+    if (echoTraceButtonObserver) echoTraceButtonObserver.disconnect();
+    echoTraceObservedRoot = root;
+    echoTraceButtonObserver = new MutationObserver(function() {
+        var button = window.__echoTraceFloatingButton;
+        if (!button || button.dataset.echotraceInstance !== echoTraceInstanceId || !isProductPage()) return;
+        if (document.documentElement && button.parentNode !== document.documentElement) {
+            document.documentElement.appendChild(button);
+        }
+    });
+    echoTraceButtonObserver.observe(root, { childList: true });
+}
+
+function ensureFloatingButtonAttached() {
+    if (!isExtensionContextValid()) {
+        disposeInvalidExtensionContext();
+        return;
+    }
+    observeFloatingButtonHost();
+    var button = window.__echoTraceFloatingButton;
+    if (button && button.dataset.echotraceInstance === echoTraceInstanceId) {
+        if (!button.isConnected && document.documentElement) document.documentElement.appendChild(button);
+        return;
+    }
+    if (!document.getElementById('echotrace-btn')) injectFloatingButton();
+}
+
 function injectFloatingButton() {
     if (!isExtensionContextValid()) {
         disposeInvalidExtensionContext();
         return;
     }
     injectStyles();
+    observeFloatingButtonHost();
 
-    var existing = document.getElementById('echotrace-btn');
+    var existing = document.getElementById('echotrace-btn') || window.__echoTraceFloatingButton;
     if (existing) {
         if (existing.dataset.echotraceInstance !== echoTraceInstanceId) {
             existing.remove();
         } else {
+            if (!existing.isConnected && document.documentElement) document.documentElement.appendChild(existing);
             if (!existing._scanning && !existing._result) {
                 setBtn(existing, isProductPage() ? 'ready' : 'disabled');
             }
@@ -1044,7 +1120,8 @@ function injectFloatingButton() {
         });
     });
 
-    document.body.appendChild(btn);
+    window.__echoTraceFloatingButton = btn;
+    (document.documentElement || document.body).appendChild(btn);
 
     safeStorageGet(['review_target'], function(items) {
         if (items && items.review_target) {
@@ -1062,15 +1139,6 @@ function injectFloatingButton() {
         var flagged = EchoTraceUtils.flaggedResults(stored.results || []).length;
         setBtn(btn, flagged > 0 ? 'result' : 'no_flags', null, analyzed + ' reviews analyzed');
     });
-}
-
-function safeDisplayError(response) {
-    var raw = response && typeof response.error === 'string' ? response.error : '';
-    var message = raw.replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!message || /(authorization|bearer|cookie|password|secret|token|sqlstate|pdo|traceback|stack trace|database|internal server)/i.test(message)) {
-        message = response && response.error_code ? 'The server rejected the scan (' + String(response.error_code).slice(0, 80) + ').' : 'The scan could not be completed safely.';
-    }
-    return message.slice(0, 240);
 }
 
 function startScan(btn, targetArg) {
@@ -1120,16 +1188,8 @@ function startScan(btn, targetArg) {
             ? self.crypto.randomUUID()
             : `scan-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-        console.debug('[EchoTrace] scan_request_start', { retry: Boolean(btn._retrying) });
         safeRuntimeSendMessage({ action: 'EXECUTE_SCAN', data: data }, function(response, runtimeError) {
             btn._scanning = false;
-            btn._retrying = false;
-            console.debug('[EchoTrace] scan_request_complete', {
-                success: Boolean(response && response.success),
-                status: response && response.status ? response.status : null,
-                error_code: response && response.error_code ? response.error_code : null,
-                runtime_error: Boolean(runtimeError)
-            });
 
             if (window.__echoTraceScanCancelled) {
                 setBtn(btn, 'ready');
@@ -1159,7 +1219,7 @@ function startScan(btn, targetArg) {
                 return;
             }
             if (!response.success) {
-                var errText = safeDisplayError(response);
+                var errText = (response.error && response.error.length < 45) ? response.error : 'Analysis failed';
                 setBtn(btn, 'error', null, 'Analysis could not be completed · View Details');
                 btn._errorMessage = errText + '. No results were fabricated.';
                 btn._errorState = 'error';
@@ -1336,7 +1396,8 @@ function highlightReviews(results) {
 // Map ML output to display label
 // confidence_score = P(fake) × 100 (see classifier.py)
 // For is_fake=0: confidence_score = P(fake)×100, so P(genuine) = 100 - confidence_score
-// Uncertain = P(fake) between 40-60 (near the 50% decision boundary)
+// Use the server's model classification first; only use the 40-60 fallback band
+// when a response has no server verdict or model decision.
 function getClassificationLabel(result) {
     return EchoTraceUtils.classificationLabel(result);
 }
@@ -1413,8 +1474,8 @@ function showCard(data) {
     var existing = document.getElementById('echotrace-card');
     if (existing) existing.remove();
 
-    var score = parseFloat(data.trust_score);
-    if (isNaN(score)) score = 0;
+    var parsedScore = Number(data.trust_score);
+    var score = Number.isFinite(parsedScore) ? parsedScore : 0;
 
     // Metrics — use explicit null/undefined checks, not || which masks 0
     var totalScanned = (data.metrics != null && data.metrics.total_scanned != null)
@@ -1422,9 +1483,8 @@ function showCard(data) {
         : (data.results ? data.results.length : 0);
     var flaggedResults = EchoTraceUtils.flaggedResults(data.results || []);
     var fakeCount = flaggedResults.length;
-    var genuineCount = (data.metrics != null && data.metrics.genuine_detected != null)
-        ? data.metrics.genuine_detected
-        : (totalScanned - fakeCount);
+    var hasGenuineMetric = data.metrics != null && data.metrics.genuine_detected != null;
+    var genuineCount = hasGenuineMetric ? data.metrics.genuine_detected : 0;
 
     // Compute uncertain count from results array
     var uncertainCount = data.results
@@ -1434,18 +1494,26 @@ function showCard(data) {
     if (data.metrics && data.metrics.uncertain_detected != null) {
         uncertainCount = data.metrics.uncertain_detected;
     }
+    if (!hasGenuineMetric) {
+        genuineCount = data.results
+            ? data.results.filter(function(r) { return getClassificationLabel(r) === 'Likely Genuine'; }).length
+            : Math.max(0, totalScanned - fakeCount - uncertainCount);
+    }
 
     var sampleWarning = data.metrics && data.metrics.sample_warning;
     var scoreNote = (data.metrics && data.metrics.score_note) || '';
 
     var gPct = totalScanned > 0 ? Math.round(genuineCount / totalScanned * 100) : 0;
     var fPct = totalScanned > 0 ? Math.round(fakeCount / totalScanned * 100) : 0;
+    var uPct = totalScanned > 0 ? Math.round(uncertainCount / totalScanned * 100) : 0;
 
-    var risk = data.overall_risk_level || (score >= 80 ? 'Low Risk' : score >= 50 ? 'Moderate Risk' : 'High Risk');
-    var riskColor = risk.toUpperCase().includes('HIGH') ? '#ef4444'
+    var hasDecisiveResults = genuineCount + fakeCount > 0;
+    var trustAvailable = hasDecisiveResults && data.trust_score_available !== false && !(data.metrics && data.metrics.trust_score_available === false) && Number.isFinite(parsedScore);
+    var risk = !trustAvailable ? 'Not Evaluated' : (data.overall_risk_level || (score >= 80 ? 'Low Risk' : score >= 50 ? 'Moderate Risk' : 'High Risk'));
+    var riskColor = !trustAvailable ? '#94a3b8' : risk.toUpperCase().includes('HIGH') ? '#ef4444'
                   : (risk.toUpperCase().includes('MOD') || risk.toUpperCase().includes('MED')) ? '#f59e0b'
                   : '#10b981';
-    var scoreColor = score >= 80 ? '#10b981' : score >= 50 ? '#f59e0b' : '#ef4444';
+    var scoreColor = !trustAvailable ? '#94a3b8' : score >= 80 ? '#10b981' : score >= 50 ? '#f59e0b' : '#ef4444';
 
     // Root container
     var card = document.createElement('div');
@@ -1499,7 +1567,7 @@ function showCard(data) {
     scoreDiv.style.cssText = 'text-align:right;';
     var scoreVal = document.createElement('div');
     scoreVal.style.cssText = 'font-weight:900;font-size:18px;color:' + scoreColor + ';';
-    scoreVal.textContent = Math.round(score) + '%';
+    scoreVal.textContent = trustAvailable ? Math.round(score) + '%' : '—';
     var riskDiv = document.createElement('div');
     riskDiv.style.cssText = 'font-size:8px;font-weight:800;color:' + riskColor + ';text-transform:uppercase;';
     riskDiv.textContent = risk;
@@ -1520,9 +1588,14 @@ function showCard(data) {
     // ─ Trust score caveat ─
     var caveat = document.createElement('div');
     caveat.style.cssText = 'font-size:9px;color:#6b7280;margin-bottom:10px;font-style:italic;line-height:1.4;';
-    var caveatText = scoreNote ||
-        ('Based on ' + totalScanned + ' of ' + (data.reviews_extracted || totalScanned) + ' extracted review' +
-        (totalScanned !== 1 ? 's' : '') + '. Scores reflect model classification only, not verified authenticity.');
+    var caveatText = scoreNote || (trustAvailable
+        ? ('Trust uses ' + (genuineCount + fakeCount) + ' decisive review' + ((genuineCount + fakeCount) !== 1 ? 's' : '') +
+          '. Model scores are signals, not proof of review authenticity.')
+        : 'Trust estimate is unavailable because there are no decisive model results.');
+    caveatText += ' The trust estimate is not model accuracy.';
+    if (uncertainCount > 0) {
+        caveatText += ' ' + uncertainCount + ' uncertain review' + (uncertainCount !== 1 ? 's remain' : ' remains') + ' unresolved and excluded from trust.';
+    }
     if (sampleWarning) caveatText = '⚠ Small sample — results may not be representative. ' + caveatText;
     caveat.textContent = caveatText;
 
@@ -1541,7 +1614,7 @@ function showCard(data) {
     if (uncertainCount > 0) {
         var uncLabel = document.createElement('span');
         uncLabel.style.color = '#fbbf24';
-        uncLabel.textContent = '? Uncertain: ' + uncertainCount;
+        uncLabel.textContent = '? Uncertain: ' + uPct + '% (' + uncertainCount + ')';
         ratioLabels.appendChild(genLabel);
         ratioLabels.appendChild(uncLabel);
         ratioLabels.appendChild(fakeLabel);
@@ -1554,9 +1627,12 @@ function showCard(data) {
     ratioBar.style.cssText = 'height:6px;border-radius:3px;background:rgba(255,255,255,.08);display:flex;overflow:hidden;';
     var fillGen = document.createElement('div');
     fillGen.style.cssText = 'width:' + gPct + '%;background:linear-gradient(90deg,#10b981,#059669);transition:width .8s;';
+    var fillUncertain = document.createElement('div');
+    fillUncertain.style.cssText = 'width:' + uPct + '%;background:linear-gradient(90deg,#fbbf24,#d97706);transition:width .8s;';
     var fillFake = document.createElement('div');
     fillFake.style.cssText = 'width:' + fPct + '%;background:linear-gradient(90deg,#f87171,#ef4444);transition:width .8s;';
     ratioBar.appendChild(fillGen);
+    ratioBar.appendChild(fillUncertain);
     ratioBar.appendChild(fillFake);
 
     ratioBox.appendChild(ratioLabels);
@@ -1575,7 +1651,7 @@ function showCard(data) {
     );
 
     // ─ Flagged reviews ─
-    var flaggedSection = buildFlaggedSection(data.results || []);
+    var flaggedSection = buildFlaggedSection(data.results || [], data.verification_summary || {});
 
     // ─ Recommendation ─
     var rec = document.createElement('div');
@@ -1617,13 +1693,17 @@ function buildListSection(heading, color, items) {
     return section;
 }
 
-function buildFlaggedSection(results) {
-    var flagged = EchoTraceUtils.flaggedResults(results);
+function buildFlaggedSection(results, verificationSummary) {
+    var checked = EchoTraceUtils.buildVerification(
+        results,
+        verificationSummary && verificationSummary.exact_duplicate_rows_removed
+    );
+    var evidenceReviews = EchoTraceUtils.evidenceReviewResults(checked.results);
 
-    if (flagged.length === 0) {
+    if (evidenceReviews.length === 0 && !(Number(checked.summary.exact_duplicate_rows_removed) > 0)) {
         var none = document.createElement('div');
         none.style.cssText = 'border-top:1px solid rgba(255,255,255,.06);padding-top:10px;margin-top:8px;font-size:10px;color:#34d399;';
-        none.textContent = 'No reviews in the inspected sample were flagged as potentially fake.';
+        none.textContent = 'No model flags, uncertain scores, or similar-wording groups were found in this sample. This does not prove every review is genuine.';
         return none;
     }
 
@@ -1631,21 +1711,29 @@ function buildFlaggedSection(results) {
     section.style.cssText = 'border-top:1px solid rgba(255,255,255,.06);padding-top:10px;margin-top:8px;';
 
     var heading = document.createElement('div');
-    heading.style.cssText = 'font-size:10px;font-weight:700;color:#f87171;margin-bottom:8px;';
-    heading.textContent = 'Potentially Fake Reviews (' + flagged.length + ')';
+    heading.style.cssText = 'font-size:10px;font-weight:700;color:#bae6fd;margin-bottom:6px;';
+    heading.textContent = evidenceReviews.length > 0
+        ? 'Review Evidence to Inspect (' + evidenceReviews.length + ')'
+        : 'Duplicate Check';
     section.appendChild(heading);
 
-    flagged.forEach(function(r) {
+    var note = document.createElement('div');
+    note.style.cssText = 'font-size:9px;color:#94a3b8;line-height:1.45;margin-bottom:8px;';
+    note.textContent = checked.summary.corroborated_suspicious_count + ' review(s) have both a model flag and a similar-wording match. Exact copies skipped: ' + checked.summary.exact_duplicate_rows_removed + '. Signals are not proof of fraud.';
+    section.appendChild(note);
+
+    evidenceReviews.slice(0, 8).forEach(function(r) {
         var item = document.createElement('div');
-        item.style.cssText = 'border:1px solid rgba(239,68,68,.2);border-radius:8px;padding:8px;margin-bottom:6px;font-size:11px;';
+        item.style.cssText = 'border:1px solid rgba(56,189,248,.18);border-radius:8px;padding:8px;margin-bottom:6px;font-size:11px;background:rgba(14,116,144,.06);';
 
         var label = getClassificationLabel(r);
+        var verification = r.review_verification || {};
         var pFake = Number(r.confidence_score);
         var hasValidConfidence = Number.isFinite(pFake) && pFake >= 0 && pFake <= 100;
 
         var meta = document.createElement('div');
-        meta.style.cssText = 'font-size:9px;font-weight:700;margin-bottom:4px;color:' + (label === 'Potentially Fake' ? '#f87171' : '#fbbf24') + ';';
-        meta.textContent = label + (hasValidConfidence ? ' · ' + pFake.toFixed(1) + '% model probability' : '');
+        meta.style.cssText = 'font-size:9px;font-weight:700;margin-bottom:4px;color:' + (verification.status === 'corroborated' ? '#fca5a5' : '#fcd34d') + ';';
+        meta.textContent = (verification.label || label) + (hasValidConfidence ? ' · ' + pFake.toFixed(1) + '% fake-likelihood score' : '');
 
         var snippet = document.createElement('div');
         snippet.style.cssText = 'color:#d1d5db;font-style:italic;margin-bottom:5px;line-height:1.4;word-break:break-word;';
@@ -1654,7 +1742,8 @@ function buildFlaggedSection(results) {
 
         var reasons = (Array.isArray(r.fake_reasons) ? r.fake_reasons : [])
             .filter(function(reason) { return typeof reason === 'string' && reason.trim(); })
-            .slice(0, 2);
+            .concat(Array.isArray(verification.evidence) ? verification.evidence : [])
+            .slice(0, 3);
         var reasonsDiv = document.createElement('div');
         reasonsDiv.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;';
         reasons.forEach(function(reason) {
@@ -1789,10 +1878,9 @@ function removeEchoTraceModal() {
     else host.remove();
 }
 
-function openAnalysisStateModal(state, message, resultData) {
+function openAnalysisStateModal(state, message) {
     var isLoading = state === 'loading';
     var noReviews = state === 'no_reviews';
-    var resultsUnavailable = state === 'results_unavailable';
     var shell = createEchoTraceModal(isLoading ? 'Analyzing Reviews...' : 'Review Analysis Results');
     var stateBox = document.createElement('div');
     stateBox.className = 'state';
@@ -1811,22 +1899,14 @@ function openAnalysisStateModal(state, message, resultData) {
     copy.textContent = message;
     stateBox.appendChild(title);
     stateBox.appendChild(copy);
-    if (!isLoading && !resultsUnavailable) {
+    if (!isLoading) {
         var retry = document.createElement('button');
         retry.type = 'button';
         retry.className = 'retry';
         retry.textContent = 'Retry Analysis';
-        retry.disabled = false;
-        retry.setAttribute('aria-label', 'Retry Analysis');
         retry.addEventListener('click', function() {
-            console.debug('[EchoTrace] retry_analysis_clicked');
             var btn = document.getElementById('echotrace-btn');
-            if (!btn || btn._scanning) {
-                console.debug('[EchoTrace] retry_analysis_ignored', { reason: !btn ? 'button_missing' : 'scan_in_progress' });
-                return;
-            }
-            console.debug('[EchoTrace] retry_analysis_start');
-            btn._retrying = true;
+            if (!btn || btn._scanning) return;
             removeEchoTraceModal();
             btn._errorMessage = null;
             btn._errorState = null;
@@ -1834,28 +1914,21 @@ function openAnalysisStateModal(state, message, resultData) {
         });
         stateBox.appendChild(retry);
     }
-    if (resultsUnavailable && resultData && resultData.scan_id != null) {
-        appendFullReportButton(stateBox, resultData);
-    }
     shell.body.appendChild(stateBox);
 }
 
 function openResultsModal(data) {
-    var resultsView = EchoTraceUtils.analysisResultsView(data);
-    if (resultsView.state === 'empty') {
+    var results = data && Array.isArray(data.results) ? data.results : [];
+    if (!results.length) {
         openAnalysisStateModal('no_reviews', 'No successfully analyzed review text was returned for this scan.');
         return;
     }
-    if (resultsView.state === 'unavailable') {
-        openAnalysisStateModal(
-            'results_unavailable',
-            'The scan reports completed analysis, but its saved review results were not returned. No empty result is being inferred.',
-            data
-        );
-        return;
-    }
-    var results = resultsView.items.map(function(item) { return item.source; });
     var flagged = EchoTraceUtils.flaggedResults(results);
+    var verification = EchoTraceUtils.buildVerification(
+        results,
+        data.verification_summary && data.verification_summary.exact_duplicate_rows_removed
+    );
+    var evidenceReviews = EchoTraceUtils.evidenceReviewResults(verification.results);
     var genuine = results.filter(function(result) {
         return getClassificationLabel(result) === 'Likely Genuine';
     });
@@ -1874,7 +1947,7 @@ function openResultsModal(data) {
         { label: 'Potentially fake', value: flagged.length, kind: 'fake' },
         { label: 'Likely genuine', value: genuine.length, kind: 'genuine' },
         { label: 'Uncertain', value: uncertain.length, kind: '' },
-        { label: 'Trust estimate', value: trustEstimate, kind: 'genuine' }
+        { label: 'Trust estimate (' + qualifying + ' decisive)', value: trustEstimate, kind: qualifying ? 'genuine' : '' }
     ].forEach(function(metric) {
         var card = document.createElement('div');
         card.className = 'metric ' + metric.kind;
@@ -1890,33 +1963,36 @@ function openResultsModal(data) {
     });
     shell.body.appendChild(summary);
 
-    if (!flagged.length) {
+    var verificationNote = document.createElement('div');
+    verificationNote.style.cssText = 'margin:0 0 12px;padding:10px 12px;border:1px solid rgba(56,189,248,.22);border-radius:11px;background:rgba(14,116,144,.08);font-size:11px;line-height:1.5;color:#cbd5e1;';
+    verificationNote.textContent = verification.summary.corroborated_suspicious_count + ' review(s) have both a model flag and a similar-wording match; '
+        + verification.summary.similar_text_count + ' review(s) are in similar-text groups; '
+        + verification.summary.exact_duplicate_rows_removed + ' exact duplicate row(s) were skipped; '
+        + uncertain.length + ' uncertain review(s) remain unresolved and are excluded from the trust estimate. This trust estimate is not model accuracy. Inspect visible platform context before deciding; these are signals, not proof of fraud.';
+    shell.body.appendChild(verificationNote);
+
+    if (!evidenceReviews.length) {
         var empty = document.createElement('div');
         empty.className = 'empty';
         var emptyTitle = document.createElement('div');
         emptyTitle.className = 'empty-title success';
-        emptyTitle.textContent = 'No Potentially Fake Reviews Detected';
+        emptyTitle.textContent = 'No Review Signals Found';
         var emptyCopy = document.createElement('div');
         emptyCopy.className = 'empty-copy';
-        emptyCopy.textContent = 'None of the successfully analyzed reviews crossed the model threshold for potentially fake content.';
+        emptyCopy.textContent = 'No model flags, uncertain scores, or similar-wording groups appeared in this sample. That does not prove every review is genuine.';
         empty.appendChild(emptyTitle);
         empty.appendChild(emptyCopy);
         shell.body.appendChild(empty);
+        appendFullReportButton(shell.body, data);
+        return;
     }
 
     var sectionTitle = document.createElement('div');
     sectionTitle.className = 'section-title';
-    sectionTitle.textContent = 'Analyzed Reviews';
-    if (resultsView.partial) {
-        var partialNotice = document.createElement('div');
-        partialNotice.className = 'empty';
-        partialNotice.textContent = 'Showing ' + resultsView.items.length + ' of ' + resultsView.expectedCount + ' saved review results. Some analysis records were unavailable.';
-        shell.body.appendChild(partialNotice);
-    }
+    sectionTitle.textContent = 'Review Evidence to Inspect';
     var list = document.createElement('div');
     list.className = 'list';
-    resultsView.items.forEach(function(viewItem, index) {
-        var result = viewItem.source;
+    evidenceReviews.forEach(function(result, index) {
         var review = document.createElement('article');
         review.className = 'review';
         review.style.animationDelay = Math.min(index, 6) * 45 + 'ms';
@@ -1924,20 +2000,24 @@ function openResultsModal(data) {
         meta.className = 'review-meta';
         var classification = document.createElement('span');
         classification.className = 'classification';
-        classification.textContent = viewItem.classification;
+        classification.textContent = result.review_verification.label || getClassificationLabel(result);
         meta.appendChild(classification);
-        if (viewItem.confidence !== null) {
+        var probability = Number(result.confidence_score);
+        if (Number.isFinite(probability) && probability >= 0 && probability <= 100) {
             var confidence = document.createElement('span');
             confidence.className = 'confidence';
-            confidence.textContent = viewItem.confidence.toFixed(1) + '% model probability';
+            confidence.textContent = probability.toFixed(1) + '% fake-likelihood score';
             meta.appendChild(confidence);
         }
         var text = document.createElement('div');
         text.className = 'review-text';
-        text.textContent = viewItem.text;
+        text.textContent = String(result.text || '');
         review.appendChild(meta);
         review.appendChild(text);
-        var reasons = viewItem.fakeReasons;
+        var reasons = Array.isArray(result.fake_reasons) ? result.fake_reasons.filter(function(reason) {
+            return typeof reason === 'string' && reason.trim();
+        }) : [];
+        reasons = reasons.concat(Array.isArray(result.review_verification.evidence) ? result.review_verification.evidence : []);
         if (reasons.length) {
             var reason = document.createElement('div');
             reason.className = 'reason';
@@ -2204,7 +2284,8 @@ try {
         }
         if (location.href !== lastUrl) {
             lastUrl = location.href;
-            var oldBtn = document.getElementById('echotrace-btn');
+            var oldBtn = document.getElementById('echotrace-btn') || window.__echoTraceFloatingButton;
+            window.__echoTraceFloatingButton = null;
             if (oldBtn) oldBtn.remove();
             var oldCard = document.getElementById('echotrace-card');
             if (oldCard) oldCard.remove();
@@ -2224,8 +2305,6 @@ try {
             disposeInvalidExtensionContext();
             return;
         }
-        if (!document.getElementById('echotrace-btn')) {
-            injectFloatingButton();
-        }
+        ensureFloatingButtonAttached();
     }, 3000));
 }());
